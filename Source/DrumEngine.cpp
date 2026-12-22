@@ -111,7 +111,7 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
     }
 
     render (effectBlock, rendered, numSamples - rendered);
-    effectBlock.process (buses[0].left, buses[0].right, processor.getPlayHead());
+    effectBlock.process (buffer, buses[0].left, buses[0].right, processor.getPlayHead());
     currentGains = targetGains;
 
     const auto watched = getModulation (watchedPad, numSamples);

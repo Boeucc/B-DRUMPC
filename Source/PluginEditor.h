@@ -44,13 +44,13 @@ private:
     int shownRestoreCount = 0;
     int dropPad = -1;                   // the pad under a slice that is being dragged
 
-    juce::Label title, channelLabel, masterLabel, masterValue;
+    juce::Label title, versionLabel, channelLabel, masterLabel, masterValue;
     juce::ComboBox channelBox;
     FlatButton presetButton, s950Button;
     juce::Slider masterSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
 
     juce::OwnedArray<juce::Label> effectLabels;
-    juce::OwnedArray<FlatButton> effectButtons;
+    juce::OwnedArray<FlatButton> effectButtons, effectMenuButtons;
     std::array<std::unique_ptr<juce::DocumentWindow>, EffectRack::numSlots> effectWindows;
 
     SampleDisplay display;

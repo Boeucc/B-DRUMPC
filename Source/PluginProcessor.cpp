@@ -22,6 +22,7 @@ juce::AudioProcessor::BusesProperties BDrumpcProcessor::makeBuses()
 
 BDrumpcProcessor::BDrumpcProcessor() : AudioProcessor (makeBuses())
 {
+    effects.onLatencyChanged = [this] { setLatencySamples (effects.getLatency()); };
     effects.onRestored = [this] { ++restoreCount; };
     startTimer (2000);
 }

@@ -139,6 +139,9 @@ void EffectRack::replace (int index, Slot newSlot)
     // The old effect is destroyed here, after the audio thread has let it go.
     if (newSlot.instance != nullptr)
         newSlot.instance->removeListener (this);
+
+    if (updateLatency() && onLatencyChanged != nullptr)
+        onLatencyChanged();
 }
 
 juce::String EffectRack::load (int index, const juce::PluginDescription& description)
@@ -170,6 +173,12 @@ void EffectRack::audioProcessorChanged (juce::AudioProcessor*, const ChangeDetai
 {
     if (details.programChanged || details.nonParameterStateChanged)
         changed = true;
+
+    if (details.latencyChanged)
+    {
+        latencyIsOld = true;
+        triggerAsyncUpdate();
+    }
 }
 
 //==============================================================================
@@ -210,7 +219,6 @@ void EffectRack::fromValueTree (const juce::ValueTree& state)
     // VST3 effects can only be created on the message thread.
     if (juce::MessageManager::existsAndIsCurrentThread())
     {
-        cancelPendingUpdate();
         restore (state);
         return;
     }
@@ -225,6 +233,9 @@ void EffectRack::fromValueTree (const juce::ValueTree& state)
 
 void EffectRack::handleAsyncUpdate()
 {
+    if (latencyIsOld.exchange (false) && updateLatency() && onLatencyChanged != nullptr)
+        onLatencyChanged();
+
     juce::ValueTree state;
 
     {
@@ -284,19 +295,75 @@ void EffectRack::restore (const juce::ValueTree& state)
 void EffectRack::prepare (double sampleRate, int maximumBlockSize)
 {
     const MessageThreadAccess access (numLoaded > 0);
-    const juce::ScopedLock storage (storageLock);
-    const juce::ScopedLock process (processLock);
-    rate = sampleRate;
-    blockSize = juce::jmax (1, maximumBlockSize);
 
-    for (auto& slot : slots)
-        if (slot.instance != nullptr)
+    {
+        const juce::ScopedLock storage (storageLock);
+        const juce::ScopedLock process (processLock);
+        rate = sampleRate;
+        blockSize = juce::jmax (1, maximumBlockSize);
+
+        for (auto& slot : slots)
+            if (slot.instance != nullptr)
+            {
+                slot.instance->releaseResources();
+                prepareSlot (slot);
+            }
+
+        reserveBuffers();
+    }
+
+    if (updateLatency() && onLatencyChanged != nullptr)
+        onLatencyChanged();
+}
+
+bool EffectRack::updateLatency()
+{
+    const juce::ScopedLock storage (storageLock);
+    std::array<int, numSlots> latencies {};
+    auto longest = 0;
+
+    for (size_t i = 0; i < slots.size(); ++i)
+        if (slots[i].instance != nullptr)
         {
-            slot.instance->releaseResources();
-            prepareSlot (slot);
+            latencies[i] = juce::jlimit (0, 1 << 18, slots[i].instance->getLatencySamples());
+            longest = juce::jmax (longest, latencies[i]);
         }
 
-    reserveBuffers();
+    const juce::ScopedLock process (processLock);
+
+    for (size_t i = 0; i < slots.size(); ++i)
+        returnDelays[i].setSize (2, longest - latencies[i]);
+
+    dryDelay.setSize (Outputs::numChannels, longest);
+    return latency.exchange (longest) != longest;
+}
+
+void EffectRack::Delay::setSize (int numChannels, int newLength)
+{
+    if (length == newLength)
+        return;
+
+    length = newLength;
+    position = 0;
+    memory.setSize (numChannels, length);
+    memory.clear();
+}
+
+void EffectRack::Delay::process (float* const* channels, int numChannels, int numSamples)
+{
+    if (length == 0)
+        return;
+
+    for (int channel = 0; channel < juce::jmin (numChannels, memory.getNumChannels()); ++channel)
+    {
+        auto* data = channels[channel];
+        auto* stored = memory.getWritePointer (channel);
+
+        for (int i = 0, p = position; i < numSamples; ++i, p = p + 1 < length ? p + 1 : 0)
+            std::swap (data[i], stored[p]);
+    }
+
+    position = (position + numSamples) % length;
 }
 
 void EffectRack::reserveBuffers()
@@ -327,7 +394,7 @@ double EffectRack::getTailSeconds() const
         lastTail = tail;
     }
 
-    return lastTail;
+    return lastTail + latency / rate;
 }
 
 EffectRack::Block::Block (EffectRack& r, int length) : rack (r), numSamples (length), locked (r.processLock.tryEnter())
@@ -356,8 +423,13 @@ EffectRack::Block::~Block()
         rack.processLock.exit();
 }
 
-void EffectRack::Block::process (float* left, float* right, juce::AudioPlayHead* playHead)
+void EffectRack::Block::process (juce::AudioBuffer<float>& output, float* left, float* right, juce::AudioPlayHead* playHead)
 {
+    if (! locked)
+        return;
+
+    rack.dryDelay.process (output.getArrayOfWritePointers(), output.getNumChannels(), numSamples);
+
     for (size_t i = 0; i < sends.size(); ++i)
     {
         if (sends[i][0] == nullptr)
@@ -381,9 +453,19 @@ void EffectRack::Block::process (float* left, float* right, juce::AudioPlayHead*
             rack.noMidi.clear();
             instance.processBlock (buffer, rack.noMidi);
 
+            // The place of the sends is free now: it holds the return, in stereo, while it is delayed.
+            std::array<float*, 2> wet { sends[i][0] + start, sends[i][1] + start };
+
             for (int side = 0; side < 2; ++side)
-                if (auto* output = side == 0 ? left : right)
-                    juce::FloatVectorOperations::add (output + start, buffer.getReadPointer (juce::jmin (side, slot.numOutputs - 1)), length);
+                juce::FloatVectorOperations::copy (wet[(size_t) side], buffer.getReadPointer (juce::jmin (side, slot.numOutputs - 1)), length);
+
+            rack.returnDelays[i].process (wet.data(), 2, length);
+
+            if (left != nullptr)
+                juce::FloatVectorOperations::add (left + start, wet[0], length);
+
+            if (right != nullptr)
+                juce::FloatVectorOperations::add (right + start, wet[1], length);
         }
 
         instance.setPlayHead (nullptr);

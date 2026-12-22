@@ -924,6 +924,91 @@ public:
             near (rig.peak (0, 0), 0.15f);
         }
 
+        beginTest ("The latency of the effects is compensated");
+        {
+            Rig rig;
+            auto& effects = rig.plugin.effects;
+            rig.plugin.loadSample (0, makeWav ("Effect click", { 0.25f }, 10));
+            rig.plugin.loadSample (1, makeWav ("Effect click 2", { 0.25f }, 10));
+            rig.plugin.kit.pads[1].note = 36;
+            rig.plugin.kit.pads[1].output = 3;
+            rig.plugin.kit.pads[0].sends[0] = 1.0f;
+            rig.plugin.kit.pads[0].sends[1] = 1.0f;
+
+            // Where the click comes out of an output, and how high it is. Everything must be in one place.
+            const auto expectClick = [&] (int position, float mainLevel)
+            {
+                std::vector<float> main, other;
+
+                for (int block = 0; block < 6; ++block)
+                {
+                    if (block == 0)
+                        rig.process ({ { hit (36), 100 } });
+                    else
+                        rig.process();
+
+                    for (int i = 0; i < blockSize; ++i)
+                    {
+                        main.push_back (rig.plugin.getBusBuffer (rig.buffer, false, 0).getSample (0, i));
+                        other.push_back (rig.plugin.getBusBuffer (rig.buffer, false, 3).getSample (0, i));
+                    }
+                }
+
+                for (int i = 0; i < (int) main.size(); ++i)
+                {
+                    const auto inside = i >= position && i < position + 10;
+
+                    if (std::abs (main[(size_t) i] - (inside ? mainLevel : 0.0f)) > 0.001f
+                        || std::abs (other[(size_t) i] - (inside ? 0.25f : 0.0f)) > 0.001f)
+                    {
+                        expect (false, "At " + juce::String (i) + ": " + juce::String (main[(size_t) i]) + ", " + juce::String (other[(size_t) i]));
+                        return;
+                    }
+                }
+
+                expect (true);
+            };
+            const auto setDelay = [&] (int slot, int samples)
+            {
+                effects.getInstance (slot)->getParameters()[1]->setValueNotifyingHost ((float) samples / 1000.0f);
+
+                for (int i = 0; i < 5; ++i)
+                {
+                    rig.process();
+                    wait (50);
+                }
+            };
+
+            expectClick (100, 0.25f);
+            expect (rig.plugin.loadEffect (0, description).isEmpty());
+            expect (rig.plugin.loadEffect (1, description).isEmpty());
+            run (rig, 3);
+            expectEquals (rig.plugin.getLatencySamples(), 0);
+            expectClick (100, 0.75f);
+
+            setDelay (0, 700);
+            expectEquals (rig.plugin.getLatencySamples(), 700);
+            expectClick (800, 0.75f);
+            setDelay (1, 130);
+            expectEquals (rig.plugin.getLatencySamples(), 700);
+            expectClick (800, 0.75f);
+
+            juce::MemoryBlock state;
+            rig.plugin.getStateInformation (state);
+            rig.plugin.removeEffect (0);
+            expectEquals (rig.plugin.getLatencySamples(), 130);
+            expectClick (230, 0.5f);
+            rig.plugin.init();
+            expectEquals (rig.plugin.getLatencySamples(), 0);
+
+            rig.plugin.setStateInformation (state.getData(), (int) state.getSize());
+            run (rig, 3);
+            wait (100);
+            run (rig, 3);
+            expectEquals (rig.plugin.getLatencySamples(), 700);
+            expectClick (800, 0.75f);
+        }
+
         beginTest ("Projects and presets keep the effects");
         {
             Rig first, second;
@@ -1919,7 +2004,6 @@ public:
             saveScreenshot (*editor, "effects");
             view->openEffect (0);
             view->openEffect (1);
-            view->openEffect (1);
             expectEquals (numWindows(), 2);
             expect (juce::TopLevelWindow::getTopLevelWindow (0)->getWidth() > 100);
             wait (300);
@@ -1929,7 +2013,7 @@ public:
             wait (100);
             expectEquals (numWindows(), 0);
 
-            // The whole way with the mouse: click the slot, choose Open.
+            // The whole way with the mouse: a click on the slot opens the effect, also from its menu.
             view->refresh();
             editor->addToDesktop (0);
             editor->setVisible (true);
@@ -1948,15 +2032,29 @@ public:
                 }
 
                 click (*slotButton);
-                auto* item = findMenuItem ("Open");
-                expect (item != nullptr, "The menu did not open, time " + juce::String (i + 1));
-
-                if (item != nullptr)
-                    click (*item);
-
                 wait (300);
                 expectEquals (numWindows(), 1);
             }
+
+            // A window that something else has hidden comes back.
+            juce::TopLevelWindow::getTopLevelWindow (0)->setVisible (false);
+            click (*slotButton);
+            expect (numWindows() == 1 && juce::TopLevelWindow::getTopLevelWindow (0)->isShowing());
+
+            auto* menuButton = findButton (*editor, "...");
+            expect (menuButton != nullptr);
+            click (*menuButton);
+            auto* item = findMenuItem ("Remove");
+            expect (item != nullptr);
+
+            if (item != nullptr)
+                click (*item);
+
+            wait (100);
+            expectEquals (numWindows(), 0);
+            expect (plugin.effects.getInstance (1) == nullptr);
+            expect (plugin.loadEffect (1, effects.getReference (0)).isEmpty());
+            view->openEffect (1);
 
             editor.reset();
             expectEquals (numWindows(), 0);

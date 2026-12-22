@@ -38,7 +38,8 @@ private:
 
 namespace Outputs
 {
-    constexpr int numStereo = 8, numMono = 16, total = numStereo + numMono;
+    constexpr int numStereo = 8, numMono = 16, total = numStereo + numMono,
+                  numChannels = numStereo * 2 + numMono;
 
     constexpr bool isStereo (int output) { return output < numStereo; }
     juce::String name (int output);

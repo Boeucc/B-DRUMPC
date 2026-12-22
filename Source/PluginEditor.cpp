@@ -60,6 +60,7 @@ MainView::MainView (BDrumpcProcessor& p)
     };
 
     addLabel (title, "B-DRUMPC", uiFont (30.0f, true));
+    addLabel (versionLabel, "Version " BDRUMPC_VERSION, uiFont (13.0f), juce::Justification::centred);
     addLabel (channelLabel, "MIDI channel", uiFont (15.0f, true), juce::Justification::centredRight);
     addLabel (masterLabel, "Master", uiFont (15.0f, true), juce::Justification::centredRight);
     addLabel (masterValue, {}, uiFont (15.0f, true));
@@ -80,8 +81,19 @@ MainView::MainView (BDrumpcProcessor& p)
         addLabel (*effectLabels.add (new juce::Label()), name, uiFont (15.0f, true));
         auto* button = effectButtons.add (new FlatButton ("Load VST3", FlatButton::panelStyle(), uiFont (14.0f, true)));
         button->setTitle (name);
-        button->onClick = [this, i] { showEffectMenu (i); };
+        button->onClick = [this, i]
+        {
+            if (processor.effects.getInstance (i) != nullptr)
+                openEffect (i);
+            else
+                showEffectMenu (i);
+        };
         addAndMakeVisible (button);
+
+        auto* menuButton = effectMenuButtons.add (new FlatButton ("...", FlatButton::panelStyle(), uiFont (14.0f, true)));
+        menuButton->setTitle (name + " menu");
+        menuButton->onClick = [this, i] { showEffectMenu (i); };
+        addChildComponent (menuButton);
     }
 
     // The window of an effect must be closed before the effect goes away.
@@ -420,11 +432,11 @@ void MainView::loadEffect (int slot, const juce::PluginDescription& description)
 
 void MainView::openEffect (int slot)
 {
+    // Always a new window: the DAW can close or hide the old one without a notice, and it would never come back.
     auto& window = effectWindows[(size_t) slot];
+    window.reset();
 
-    if (window != nullptr)
-        window->toFront (true);
-    else if (auto* instance = processor.effects.getInstance (slot))
+    if (auto* instance = processor.effects.getInstance (slot))
         window = std::make_unique<EffectWindow> ("FX " + juce::String (slot + 1) + ": " + processor.effects.getName (slot), *instance,
                                                  [safe = juce::Component::SafePointer<MainView> (this), slot]
                                                  {
@@ -448,6 +460,10 @@ void MainView::refresh()
     {
         const auto name = processor.effects.getName (i);
         effectButtons[i]->setButtonText (name.isEmpty() ? "Load VST3" : processor.effects.isMissing (i) ? "Missing: " + name : name);
+
+        const auto isLoaded = processor.effects.getInstance (i) != nullptr;
+        effectButtons[i]->setSize (isLoaded ? 66 : 86, 34);
+        effectMenuButtons[i]->setVisible (isLoaded);
     }
 
     for (int i = 0; i < Kit::numBanks; ++i)
@@ -501,7 +517,8 @@ void MainView::resized()
     for (int i = 0; i < EffectRack::numSlots; ++i)
     {
         effectLabels[i]->setBounds (304 + i * 126, 20, 32, 36);
-        effectButtons[i]->setBounds (337 + i * 126, 21, 86, 34);
+        effectButtons[i]->setBounds (337 + i * 126, 21, effectMenuButtons[i]->isVisible() ? 66 : 86, 34);
+        effectMenuButtons[i]->setBounds (405 + i * 126, 21, 18, 34);
     }
 
     channelLabel.setBounds (684, 20, 96, 36);
@@ -514,6 +531,7 @@ void MainView::resized()
     display.setTopLeftPosition (lcdArea.getPosition());
 
     bankLabel.setBounds (24, 432, 70, 17);
+    versionLabel.setBounds (20, 1004, 78, 18);
 
     for (int i = 0; i < bankButtons.size(); ++i)
         bankButtons[i]->setBounds (24, 459 + i * 66, 70, 56);

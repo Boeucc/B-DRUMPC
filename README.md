@@ -17,7 +17,7 @@ Drum sampler in the style of the Akai MPC, as a VST3 plug-in for Intel Macs (mac
 - 4 LFOs for each pad, in sync with the DAW or free, each assigned to one command; around the knob an arc shows how far they move it, and inside it another one follows them in real time
 - Velocity curve, on the volume and optionally on the filter; Drummer Touch
 - S950 mode, on single pads or on all of them, with time stretch
-- 3 slots that host external VST3 effects, with 3 sends for each pad; the effects come out of the main output. Their latency is not compensated
+- 3 slots that host external VST3 effects, with 3 sends for each pad; the effects come out of the main output; their latency is compensated
 - Display of the sample: waveform with zoom, start and end, loop (forward, or alternating in S950 mode), reverse, normalize, fade in and out
 - BPM of a trimmed loop, slices on the hits or on a grid from 1/4 to 1/32, cuts that can be moved and deleted, slices copied to other pads
 
