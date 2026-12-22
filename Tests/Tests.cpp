@@ -1998,6 +1998,11 @@ public:
             auto* view = dynamic_cast<MainView*> (editor->getChildComponent (0));
             expect (view != nullptr);
             const auto numWindows = [] { return juce::TopLevelWindow::getNumTopLevelWindows(); };
+            const auto waitForWindows = [&] (int number)
+            {
+                for (int i = 0; i < 30 && numWindows() != number; ++i)
+                    wait (100);
+            };
             expect (plugin.loadEffect (0, effects.getReference (0)).isEmpty());
             expect (plugin.loadEffect (1, effects.getReference (0)).isEmpty());
             view->refresh();
@@ -2010,14 +2015,18 @@ public:
             plugin.removeEffect (0);
             expectEquals (numWindows(), 1);
             dynamic_cast<juce::DocumentWindow*> (juce::TopLevelWindow::getTopLevelWindow (0))->closeButtonPressed();
-            wait (100);
+            waitForWindows (0);
             expectEquals (numWindows(), 0);
 
             // The whole way with the mouse: a click on the slot opens the effect, also from its menu.
             view->refresh();
             editor->addToDesktop (0);
             editor->setVisible (true);
-            wait (300);
+
+            // A real click brings the application to the front, and menus close when it is not there.
+            juce::Process::setDockIconVisible (true);
+            juce::Process::makeForegroundProcess();
+            wait (1000);
             auto* slotButton = findButton (*editor, "B-DRUMPC Test Effect");
             expect (slotButton != nullptr);
 
@@ -2027,12 +2036,12 @@ public:
                 if (i == 2)
                 {
                     dynamic_cast<juce::DocumentWindow*> (juce::TopLevelWindow::getTopLevelWindow (0))->closeButtonPressed();
-                    wait (100);
+                    waitForWindows (0);
                     expectEquals (numWindows(), 0);
                 }
 
                 click (*slotButton);
-                wait (300);
+                waitForWindows (1);
                 expectEquals (numWindows(), 1);
             }
 
@@ -2040,6 +2049,13 @@ public:
             juce::TopLevelWindow::getTopLevelWindow (0)->setVisible (false);
             click (*slotButton);
             expect (numWindows() == 1 && juce::TopLevelWindow::getTopLevelWindow (0)->isShowing());
+
+            // The preset menu works in the DAW, so it shows whether menus can open where the tests run.
+            click (*findButton (*editor, "Preset"));
+            expect (findMenuItem ("Init") != nullptr,
+                    "No menu opens here. In front: " + juce::String ((int) juce::Process::isForegroundProcess()));
+            juce::PopupMenu::dismissAllActiveMenus();
+            wait (200);
 
             auto* menuButton = findButton (*editor, "...");
             expect (menuButton != nullptr);
@@ -2050,7 +2066,7 @@ public:
             if (item != nullptr)
                 click (*item);
 
-            wait (100);
+            waitForWindows (0);
             expectEquals (numWindows(), 0);
             expect (plugin.effects.getInstance (1) == nullptr);
             expect (plugin.loadEffect (1, effects.getReference (0)).isEmpty());
