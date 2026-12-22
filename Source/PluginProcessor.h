@@ -22,7 +22,7 @@ public:
     const juce::String getName() const override                     { return "B-DRUMPC"; }
     bool acceptsMidi() const override                               { return true; }
     bool producesMidi() const override                              { return false; }
-    double getTailLengthSeconds() const override                    { return kit.getLongestSampleSeconds(); }
+    double getTailLengthSeconds() const override                    { return kit.getTailSeconds(); }
 
     int getNumPrograms() override                                   { return 1; }
     int getCurrentProgram() override                                { return 0; }
@@ -36,6 +36,9 @@ public:
     /** Returns an error message for the user, or an empty string. */
     juce::String loadSample (int pad, const juce::File& file);
 
+    /** Returns an error message for the user, or an empty string. */
+    juce::String applyStretch (int pad, TimeStretch::Settings settings);
+
     /** Tells the host that the project has unsaved changes. Call it after changing the kit. */
     void kitChanged();
 
@@ -47,6 +50,7 @@ public:
 
     // Kept here so that they survive closing and reopening the editor.
     int selectedPad = 0;
+    int selectedLfo = 0;
     int editorWidth = 0;
 
 private:

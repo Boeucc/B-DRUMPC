@@ -10,6 +10,11 @@ juce::Font lcdFont (float height)
     return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), height * 1.15f, juce::Font::plain));
 }
 
+juce::String dbText (float db)
+{
+    return db <= Kit::minDb ? "-inf dB" : (db > 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
+}
+
 //==============================================================================
 BDrumpcLookAndFeel::BDrumpcLookAndFeel()
 {
@@ -26,6 +31,12 @@ BDrumpcLookAndFeel::BDrumpcLookAndFeel()
     setColour (juce::Slider::backgroundColourId, Colours::border);
     setColour (juce::Slider::thumbColourId, Colours::accent);
     setColour (juce::ScrollBar::thumbColourId, Colours::border);
+    setColour (juce::TextEditor::backgroundColourId, Colours::field);
+    setColour (juce::TextEditor::textColourId, Colours::text);
+    setColour (juce::TextEditor::outlineColourId, Colours::border);
+    setColour (juce::TextEditor::focusedOutlineColourId, Colours::accent);
+    setColour (juce::TextEditor::highlightColourId, Colours::accent.withAlpha (0.3f));
+    setColour (juce::CaretComponent::caretColourId, Colours::text);
 }
 
 void BDrumpcLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
@@ -117,7 +128,233 @@ void FlatButton::paintButton (juce::Graphics& g, bool highlighted, bool down)
     g.drawRoundedRectangle (area, 4.0f, 1.0f);
     g.setColour (on ? style.textOn : style.text);
     g.setFont (font);
-    g.drawText (getButtonText(), getLocalBounds().reduced (3, 0), juce::Justification::centred);
+
+    auto textArea = getLocalBounds().reduced (3, 0);
+
+    if (subtitle.isNotEmpty())
+    {
+        textArea = textArea.withSizeKeepingCentre (textArea.getWidth(), 34);
+        g.drawText (getButtonText(), textArea.removeFromTop (18), juce::Justification::centred);
+        g.setFont (font.withHeight (font.getHeight() * 0.8f));
+    }
+
+    g.drawFittedText (subtitle.isNotEmpty() ? subtitle : getButtonText(), textArea, juce::Justification::centred, 1, 0.75f);
+}
+
+void FlatButton::setSubtitle (const juce::String& newSubtitle)
+{
+    if (subtitle != newSubtitle)
+    {
+        subtitle = newSubtitle;
+        repaint();
+    }
+}
+
+//==============================================================================
+ChoiceRow::ChoiceRow (const juce::StringArray& labels, const juce::StringArray& names, int widthOfButton, int gapBetween)
+    : buttonWidth (widthOfButton), gap (gapBetween)
+{
+    for (int i = 0; i < labels.size(); ++i)
+    {
+        auto* button = buttons.add (new FlatButton (labels[i], FlatButton::panelStyle(), uiFont (13.0f, true)));
+        button->setTitle (names[i]);
+        button->onClick = [this, i] { onChange (i); };
+        addAndMakeVisible (button);
+    }
+
+    setSize (labels.size() * (buttonWidth + gap) - gap, 28);
+}
+
+void ChoiceRow::setSelected (int index)
+{
+    for (int i = 0; i < buttons.size(); ++i)
+        buttons[i]->setToggleState (i == index, juce::dontSendNotification);
+}
+
+void ChoiceRow::setButtonEnabled (int index, bool enabled)
+{
+    buttons[index]->setEnabled (enabled);
+    buttons[index]->setAlpha (enabled ? 1.0f : 0.45f);
+}
+
+void ChoiceRow::resized()
+{
+    for (int i = 0; i < buttons.size(); ++i)
+        buttons[i]->setBounds (i * (buttonWidth + gap), 0, buttonWidth, getHeight());
+}
+
+//==============================================================================
+KnobCell::KnobCell (const juce::String& name, bool canBeModulated)
+{
+    for (auto* label : { &nameLabel, &valueLabel })
+    {
+        label->setJustificationType (juce::Justification::centred);
+        label->setBorderSize ({});
+        label->setInterceptsMouseClicks (false, false);
+        addAndMakeVisible (label);
+    }
+
+    nameLabel.setText (name, juce::dontSendNotification);
+    nameLabel.setFont (uiFont (14.0f, true));
+    valueLabel.setFont (uiFont (13.0f, true));
+
+    slider.setTitle (name);
+    slider.setRotaryParameters (juce::degreesToRadians (225.0f), juce::degreesToRadians (495.0f), true);
+    slider.onValueChange = [this] { onChange(); };
+    addAndMakeVisible (slider);
+
+    if (canBeModulated)
+        for (int i = 0; i < Pad::numLfos; ++i)
+        {
+            const auto number = juce::String (i + 1);
+            auto* button = lfoButtons.add (new FlatButton (number, FlatButton::panelStyle(), uiFont (12.0f, true)));
+            button->setTitle ("Assign LFO " + number + " to " + name);
+            button->onClick = [this, i] { onAssign (i); };
+            addAndMakeVisible (button);
+        }
+
+    setSize (width, height);
+}
+
+void KnobCell::setValueText (const juce::String& text)      { valueLabel.setText (text, juce::dontSendNotification); }
+
+void KnobCell::setAssigned (int lfo, bool assigned)
+{
+    if (auto* button = lfoButtons[lfo])
+        button->setToggleState (assigned, juce::dontSendNotification);
+}
+
+void KnobCell::resized()
+{
+    const auto centre = getWidth() / 2;
+    nameLabel.setBounds (0, 0, getWidth(), 17);
+    slider.setBounds (centre - 32, 20, 64, 64);
+    valueLabel.setBounds (0, 86, getWidth(), 16);
+
+    for (int i = 0; i < lfoButtons.size(); ++i)
+        lfoButtons[i]->setBounds (centre - 35 + i * 18, 105, 16, 20);
+}
+
+//==============================================================================
+namespace
+{
+    void drawScreen (juce::Graphics& g, juce::Rectangle<int> bounds)
+    {
+        g.setColour (Colours::bezel);
+        g.fillRoundedRectangle (bounds.toFloat(), 4.0f);
+    }
+}
+
+void EnvelopeView::setSettings (const Dsp::Envelope::Settings& newSettings, float newExtraAttack)
+{
+    settings = newSettings;
+    extraAttack = newExtraAttack;
+    repaint();
+}
+
+void EnvelopeView::paint (juce::Graphics& g)
+{
+    drawScreen (g, getLocalBounds());
+
+    const auto area = getLocalBounds().toFloat().reduced (8.0f, 7.0f);
+    const auto unit = area.getWidth() / 4.0f;       // attack, decay, sustain and release get a quarter each
+    const auto level = [&area] (float value) { return area.getBottom() - value * area.getHeight(); };
+
+    const auto draw = [&] (float attack)
+    {
+        const auto a = area.getX() + unit * juce::jmin (1.0f, Scale::timeToKnob (attack, Scale::maxAttack));
+        const auto d = a + unit * Scale::timeToKnob (settings.decay, Scale::maxDecay);
+        const auto s = d + unit;
+        juce::Path path;
+        path.startNewSubPath (area.getX(), level (0.0f));
+        path.lineTo (a, level (1.0f));
+        path.lineTo (d, level (settings.sustain));
+        path.lineTo (s, level (settings.sustain));
+        path.lineTo (s + unit * Scale::timeToKnob (settings.release, Scale::maxRelease), level (0.0f));
+        return path;
+    };
+
+    const auto path = draw (settings.attack);
+    g.setColour (juce::Colour (0xff4a3230));
+    g.fillPath (path);
+    g.setColour (Colours::curve);
+    g.strokePath (path, juce::PathStrokeType (2.0f));
+
+    if (extraAttack > 0.0f)
+    {
+        const float dashes[] = { 5.0f, 4.0f };
+        juce::Path dashed;
+        juce::PathStrokeType (1.5f).createDashedStroke (dashed, draw (settings.attack + extraAttack), dashes, 2);
+        g.setColour (juce::Colours::white);
+        g.fillPath (dashed);
+    }
+}
+
+//==============================================================================
+void VelocityView::setPoint (float x, float y)
+{
+    point = { x, y };
+    repaint();
+}
+
+void VelocityView::paint (juce::Graphics& g)
+{
+    drawScreen (g, getLocalBounds());
+
+    const auto area = plot();
+    g.setColour (Colours::padButton);
+    g.drawVerticalLine (juce::roundToInt (area.getCentreX()), area.getY(), area.getBottom());
+    g.drawHorizontalLine (juce::roundToInt (area.getCentreY()), area.getX(), area.getRight());
+
+    const auto place = [&area] (float x, float y) { return juce::Point<float> (area.getX() + x * area.getWidth(), area.getBottom() - y * area.getHeight()); };
+
+    juce::Path curve;
+    curve.startNewSubPath (place (0.0f, 0.0f));
+
+    for (int i = 1; i <= 64; ++i)
+        curve.lineTo (place ((float) i / 64.0f, Dsp::velocityCurve ((float) i / 64.0f, point.x, point.y)));
+
+    g.setColour (Colours::curve);
+    g.strokePath (curve, juce::PathStrokeType (2.0f));
+    g.setColour (juce::Colours::white);
+    g.fillEllipse (juce::Rectangle<float> (11.0f, 11.0f).withCentre (place (point.x, point.y)));
+}
+
+void VelocityView::mouseDown (const juce::MouseEvent& e)    { mouseDrag (e); }
+
+void VelocityView::mouseDrag (const juce::MouseEvent& e)
+{
+    const auto area = plot();
+    onChange (juce::jlimit (0.26f, 0.74f, (e.position.x - area.getX()) / area.getWidth()),
+              juce::jlimit (0.26f, 0.74f, (area.getBottom() - e.position.y) / area.getHeight()));
+}
+
+//==============================================================================
+void LfoView::setShape (Dsp::Wave newWave, float newIntensity)
+{
+    wave = newWave;
+    intensity = newIntensity;
+    repaint();
+}
+
+void LfoView::paint (juce::Graphics& g)
+{
+    drawScreen (g, getLocalBounds());
+
+    const auto area = getLocalBounds().toFloat().reduced (6.0f, 8.0f);
+    const auto cycles = wave == Dsp::Wave::sampleAndHold ? 8.0 : 2.0;
+    const auto points = juce::roundToInt (area.getWidth()) * 2;
+    juce::Path path;
+
+    for (int i = 0; i < points; ++i)
+    {
+        const auto value = Dsp::lfo (wave, cycles * i / points, 5) * intensity;
+        const juce::Point<float> p (area.getX() + area.getWidth() * (float) i / (float) points, area.getCentreY() - value * area.getHeight() * 0.5f);
+        i == 0 ? path.startNewSubPath (p) : path.lineTo (p);
+    }
+
+    g.setColour (Colours::curve);
+    g.strokePath (path, juce::PathStrokeType (2.0f));
 }
 
 //==============================================================================
@@ -185,6 +422,12 @@ void PadButton::mouseDown (const juce::MouseEvent&)
 {
     if (onHit != nullptr)
         onHit();
+}
+
+void PadButton::mouseUp (const juce::MouseEvent&)
+{
+    if (onRelease != nullptr)
+        onRelease();
 }
 
 //==============================================================================

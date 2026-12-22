@@ -1,7 +1,6 @@
 #pragma once
 
-#include "PluginProcessor.h"
-#include "Widgets.h"
+#include "PadPanel.h"
 
 /** The whole interface, always laid out at 1280 x 1048. The editor scales it to the window. */
 class MainView final : public juce::Component,
@@ -26,7 +25,6 @@ private:
     void chooseSample();
     void showError (const juce::String& message);
 
-    Pad& selected()                 { return processor.kit.pads[(size_t) processor.selectedPad]; }
     int bank() const                { return processor.selectedPad / Kit::padsPerBank; }
 
     BDrumpcProcessor& processor;
@@ -34,6 +32,7 @@ private:
 
     juce::Label title, channelLabel, masterLabel, masterValue;
     juce::ComboBox channelBox;
+    FlatButton s950Button;
     juce::Slider masterSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
 
     juce::Label lcdName, lcdChannels, lcdMessage;
@@ -43,14 +42,7 @@ private:
     juce::OwnedArray<FlatButton> bankButtons;
     juce::OwnedArray<PadButton> padButtons;
 
-    juce::Label padTitle, noteLabel, outputLabel, chokeLabel;
-    juce::ComboBox noteBox, outputBox;
-    FlatButton chokeButton;
-    ChokeList chokeList;
-
-    juce::Label soundTitle, volumeLabel, volumeValue, panLabel, panValue;
-    juce::Slider volumeKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
-    juce::Slider panKnob { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    PadPanel panel;
 
     std::unique_ptr<juce::FileChooser> chooser;
 

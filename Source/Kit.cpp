@@ -14,29 +14,54 @@ namespace
         DECLARE_ID (PAD)
         DECLARE_ID (midiChannel)
         DECLARE_ID (masterDb)
+        DECLARE_ID (s950OnAllPads)
         DECLARE_ID (index)
-        DECLARE_ID (volumeDb)
-        DECLARE_ID (pan)
-        DECLARE_ID (mute)
-        DECLARE_ID (solo)
-        DECLARE_ID (note)
-        DECLARE_ID (output)
         DECLARE_ID (chokedBy)
         DECLARE_ID (sampleName)
         DECLARE_ID (sampleData)
+        DECLARE_ID (stretch)
+        DECLARE_ID (dTime)
+        DECLARE_ID (stretchPoly)
         #undef DECLARE_ID
     }
 
-    float readFloat (const juce::ValueTree& tree, const juce::Identifier& id, float fallback, float low, float high)
+    float read (const juce::ValueTree& tree, const juce::Identifier& id, float fallback, float low, float high)
     {
         const auto value = static_cast<float> (tree.getProperty (id, fallback));
         return std::isfinite (value) ? juce::jlimit (low, high, value) : fallback;
     }
 
-    int readInt (const juce::ValueTree& tree, const juce::Identifier& id, int fallback, int low, int high)
+    int read (const juce::ValueTree& tree, const juce::Identifier& id, int fallback, int low, int high)
     {
         return juce::jlimit (low, high, static_cast<int> (tree.getProperty (id, fallback)));
     }
+
+    // The three visitors for Pad::visit. The limits are empty for switches.
+    struct Reset
+    {
+        void operator() (const juce::String&, auto& setting, auto fallback, auto...) const { setting = fallback; }
+    };
+
+    struct Save
+    {
+        juce::ValueTree& tree;
+        void operator() (const juce::String& name, const auto& setting, auto...) const { tree.setProperty (name, setting.load(), nullptr); }
+    };
+
+    struct Restore
+    {
+        const juce::ValueTree& tree;
+
+        void operator() (const juce::String& name, auto& setting, auto fallback, auto low, auto high) const
+        {
+            setting = read (tree, name, fallback, low, high);
+        }
+
+        void operator() (const juce::String& name, std::atomic<bool>& setting, bool fallback) const
+        {
+            setting = static_cast<bool> (tree.getProperty (name, fallback));
+        }
+    };
 }
 
 juce::String Outputs::name (int output)
@@ -45,6 +70,23 @@ juce::String Outputs::name (int output)
         return "Stereo " + juce::String (output * 2 + 1) + "-" + juce::String (output * 2 + 2);
 
     return "Mono " + juce::String (output - numStereo + 1);
+}
+
+juce::String Lfo::targetName (int target)
+{
+    return juce::StringArray { "Unassigned", "Pitch", "Volume", "Cutoff", "Resonance",
+                               "Attack", "Decay", "Sustain", "Release" }[target];
+}
+
+juce::String Lfo::rateName (int rate)
+{
+    return juce::StringArray { "1/64", "1/32", "1/16", "1/8", "1/4", "1/2", "1 bar", "2 bars", "4 bars" }[rate];
+}
+
+double Lfo::cycleLength (int rate, int feel, double quartersPerBar)
+{
+    const auto length = rate < 6 ? std::exp2 (rate - 4) : quartersPerBar * std::exp2 (rate - 6);
+    return length * (feel == 1 ? 1.5 : feel == 2 ? 2.0 / 3.0 : 1.0);
 }
 
 Kit::Kit()
@@ -80,16 +122,12 @@ void Kit::resetSettings()
 {
     midiChannel = 10;
     masterDb = 0.0f;
+    s950OnAllPads = false;
 
     for (int i = 0; i < numPads; ++i)
     {
         auto& pad = pads[(size_t) i];
-        pad.volumeDb = 0.0f;
-        pad.pan = 0.0f;
-        pad.mute = false;
-        pad.solo = false;
-        pad.note = defaultNote (i);
-        pad.output = 0;
+        Pad::visit (pad, defaultNote (i), Reset{});
         pad.chokedBy = 0;
     }
 }
@@ -148,34 +186,91 @@ juce::String Kit::loadSample (int pad, const juce::File& file)
     auto sample = decode (file.getFileNameWithoutExtension(), std::move (data), error);
 
     if (error.isEmpty())
-        setSample (pad, sample);
+        setSample (pad, sample, {});
 
     return error;
 }
 
-void Kit::setSample (int pad, SampleData::Ptr sample)
+SampleData::Ptr Kit::stretchSample (const SampleData& original, TimeStretch::Settings settings)
 {
-    if (sample != nullptr)
-        storage.add (sample);
+    if (settings.percent == 100 || original.audio.getNumSamples() == 0
+        || TimeStretch::outputLength (original.audio.getNumSamples(), settings.percent) > TimeStretch::maxOutputSamples)
+        return nullptr;
 
-    {
-        const juce::SpinLock::ScopedLockType lock (sampleLock);
-        std::swap (samples[(size_t) pad], sample);
-    }
+    SampleData::Ptr stretched = new SampleData();
+    stretched->name = original.name;
+    stretched->sampleRate = original.sampleRate;
+    stretched->audio = TimeStretch::process (original.audio, settings);
+    return stretched;
+}
 
-    double longest = 0.0;
+void Kit::setSample (int pad, SampleData::Ptr sample, TimeStretch::Settings stretch)
+{
+    auto stretched = sample != nullptr ? stretchSample (*sample, stretch) : nullptr;
 
-    for (auto& s : samples)
+    for (auto& s : { sample, stretched })
         if (s != nullptr)
-            longest = juce::jmax (longest, s->lengthInSeconds());
+            storage.addIfNotAlreadyThere (s);
 
-    longestSample = longest;
+    const juce::SpinLock::ScopedLockType lock (sampleLock);
+    std::swap (samples[(size_t) pad], sample);
+    std::swap (stretchedSamples[(size_t) pad], stretched);
+    stretches[(size_t) pad] = stretch;
 }
 
 SampleData::Ptr Kit::getSample (int pad) const
 {
     const juce::SpinLock::ScopedLockType lock (sampleLock);
     return samples[(size_t) pad];
+}
+
+SampleData::Ptr Kit::getSampleToPlay (int pad) const
+{
+    const auto s950 = usesS950 (pad);
+    const juce::SpinLock::ScopedLockType lock (sampleLock);
+    const auto& stretched = stretchedSamples[(size_t) pad];
+    return s950 && stretched != nullptr ? stretched : samples[(size_t) pad];
+}
+
+juce::String Kit::applyStretch (int pad, TimeStretch::Settings settings)
+{
+    const juce::ScopedLock lock (storageLock);
+    const auto sample = getSample (pad);
+
+    if (sample == nullptr)
+        return "There is no sample to stretch";
+
+    if (TimeStretch::outputLength (sample->audio.getNumSamples(), settings.percent) > TimeStretch::maxOutputSamples)
+        return "The stretched sample would be too long";
+
+    setSample (pad, sample, settings);
+    return {};
+}
+
+TimeStretch::Settings Kit::getStretch (int pad) const
+{
+    const juce::SpinLock::ScopedLockType lock (sampleLock);
+    return stretches[(size_t) pad];
+}
+
+double Kit::getTailSeconds() const
+{
+    double tail = 0.0;
+
+    for (int i = 0; i < numPads; ++i)
+    {
+        const auto& pad = pads[(size_t) i];
+
+        if (const auto sample = getSampleToPlay (i))
+        {
+            const auto changesWithLfo = std::any_of (pad.lfos.begin(), pad.lfos.end(), [] (auto& lfo)
+                                                     { return lfo.target == Lfo::release || lfo.target == Lfo::pitch; });
+            const auto length = sample->lengthInSeconds() / pitchRatio ((float) pad.pitch + (float) pad.fine / 100.0f);
+            tail = juce::jmax (tail, changesWithLfo ? (double) Scale::maxRelease : juce::jmin (length, (double) pad.release));
+        }
+    }
+
+    return tail;
 }
 
 void Kit::releaseUnusedSamples()
@@ -195,24 +290,25 @@ juce::ValueTree Kit::toValueTree() const
     juce::ValueTree state (ID::KIT);
     state.setProperty (ID::midiChannel, midiChannel.load(), nullptr);
     state.setProperty (ID::masterDb, masterDb.load(), nullptr);
+    state.setProperty (ID::s950OnAllPads, s950OnAllPads.load(), nullptr);
 
     for (int i = 0; i < numPads; ++i)
     {
         const auto& pad = pads[(size_t) i];
         juce::ValueTree child (ID::PAD);
         child.setProperty (ID::index, i, nullptr);
-        child.setProperty (ID::volumeDb, pad.volumeDb.load(), nullptr);
-        child.setProperty (ID::pan, pad.pan.load(), nullptr);
-        child.setProperty (ID::mute, pad.mute.load(), nullptr);
-        child.setProperty (ID::solo, pad.solo.load(), nullptr);
-        child.setProperty (ID::note, pad.note.load(), nullptr);
-        child.setProperty (ID::output, pad.output.load(), nullptr);
+        Pad::visit (pad, defaultNote (i), Save { child });
         child.setProperty (ID::chokedBy, static_cast<juce::int64> (pad.chokedBy.load()), nullptr);
 
         if (const auto& sample = samples[(size_t) i])
         {
             child.setProperty (ID::sampleName, sample->name, nullptr);
             child.setProperty (ID::sampleData, sample->fileData, nullptr);
+
+            const auto& stretch = stretches[(size_t) i];
+            child.setProperty (ID::stretch, stretch.percent, nullptr);
+            child.setProperty (ID::dTime, stretch.dTime, nullptr);
+            child.setProperty (ID::stretchPoly, stretch.poly, nullptr);
         }
 
         state.appendChild (child, nullptr);
@@ -229,10 +325,12 @@ void Kit::fromValueTree (const juce::ValueTree& state)
     const juce::ScopedLock lock (storageLock);
 
     resetSettings();
-    midiChannel = readInt (state, ID::midiChannel, 10, 1, 16);
-    masterDb = readFloat (state, ID::masterDb, 0.0f, minDb, maxDb);
+    midiChannel = read (state, ID::midiChannel, 10, 1, 16);
+    masterDb = read (state, ID::masterDb, 0.0f, minDb, maxDb);
+    s950OnAllPads = static_cast<bool> (state.getProperty (ID::s950OnAllPads, false));
 
     std::array<SampleData::Ptr, numPads> loaded;
+    std::array<TimeStretch::Settings, numPads> loadedStretches;
 
     for (const auto& child : state)
     {
@@ -242,12 +340,7 @@ void Kit::fromValueTree (const juce::ValueTree& state)
             continue;
 
         auto& pad = pads[(size_t) i];
-        pad.volumeDb = readFloat (child, ID::volumeDb, 0.0f, minDb, maxDb);
-        pad.pan = readFloat (child, ID::pan, 0.0f, -1.0f, 1.0f);
-        pad.mute = static_cast<bool> (child.getProperty (ID::mute, false));
-        pad.solo = static_cast<bool> (child.getProperty (ID::solo, false));
-        pad.note = readInt (child, ID::note, defaultNote (i), 0, 127);
-        pad.output = readInt (child, ID::output, 0, 0, Outputs::total - 1);
+        Pad::visit (pad, defaultNote (i), Restore { child });
         pad.chokedBy = static_cast<uint64_t> (static_cast<juce::int64> (child.getProperty (ID::chokedBy, 0))) & ~bit (i);
 
         if (const auto* data = child.getProperty (ID::sampleData).getBinaryData())
@@ -255,9 +348,12 @@ void Kit::fromValueTree (const juce::ValueTree& state)
             // If the data can't be decoded the pad stays silent, but the data is kept and saved again.
             juce::String error;
             loaded[(size_t) i] = decode (child.getProperty (ID::sampleName).toString(), juce::MemoryBlock (*data), error);
+            loadedStretches[(size_t) i] = { read (child, ID::stretch, 100, 1, 999),
+                                            read (child, ID::dTime, 1000, 1, 9999),
+                                            static_cast<bool> (child.getProperty (ID::stretchPoly, true)) };
         }
     }
 
     for (int i = 0; i < numPads; ++i)
-        setSample (i, loaded[(size_t) i]);
+        setSample (i, loaded[(size_t) i], loadedStretches[(size_t) i]);
 }

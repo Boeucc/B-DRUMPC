@@ -1,11 +1,28 @@
 #include "DrumEngine.h"
 
+namespace
+{
+    // The envelope, the LFOs and the filters are updated once for each chunk of this many samples.
+    constexpr int chunkLength = 16;
+
+    /** Full intensity moves the pitch by an octave each way, and any other command by half its travel. */
+    constexpr float pitchDepth = 12.0f, knobDepth = 0.5f;
+
+    float modulateTime (float seconds, float longest, float modulation)
+    {
+        if (juce::exactlyEqual (modulation, 0.0f))
+            return seconds;
+
+        return Scale::knobToTime (juce::jlimit (0.0f, 1.0f, Scale::timeToKnob (seconds, longest) + modulation * knobDepth), longest);
+    }
+}
+
 void DrumEngine::prepare (double sampleRate)
 {
     outputRate = sampleRate;
-    fadeLength = juce::jmax (1, juce::roundToInt (sampleRate * 0.003));
     gainsAreValid = false;
     pendingHits = 0;
+    pendingReleases = 0;
     pendingStops = 0;
 
     for (auto& voice : voices)
@@ -36,12 +53,18 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
 
     blockLength = numSamples;
     updateTargetGains();
+    updateLfos (processor.getPlayHead());
 
     if (const auto stops = pendingStops.exchange (0))
         stopVoices (stops);
 
     if (const auto hits = pendingHits.exchange (0))
-        hitPads (hits, 1.0f);
+        hitPads (hits, 1.0f, mouse);
+
+    if (const auto releases = pendingReleases.exchange (0))
+        for (auto& voice : voices)
+            if (voice.isPlaying() && voice.note == mouse && (releases & Kit::bit (voice.pad)) != 0)
+                voice.envelope.release();
 
     const auto channel = kit.midiChannel.load();
     int rendered = 0;
@@ -50,7 +73,7 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
     {
         const auto message = metadata.getMessage();
 
-        if (! message.isForChannel (channel) || ! (message.isNoteOn() || message.isAllSoundOff()))
+        if (! message.isForChannel (channel) || ! (message.isNoteOnOrOff() || message.isAllNotesOff() || message.isAllSoundOff()))
             continue;
 
         const auto position = juce::jlimit (rendered, numSamples, metadata.samplePosition);
@@ -63,17 +86,31 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
             continue;
         }
 
+        if (! message.isNoteOn())
+        {
+            for (auto& voice : voices)
+                if (voice.isPlaying() && voice.note != mouse
+                    && (message.isAllNotesOff() || voice.note == message.getNoteNumber()))
+                    voice.envelope.release();
+
+            continue;
+        }
+
         uint64_t hits = 0;
 
         for (int i = 0; i < Kit::numPads; ++i)
             if (kit.pads[(size_t) i].note == message.getNoteNumber())
                 hits |= Kit::bit (i);
 
-        hitPads (hits, message.getFloatVelocity());
+        hitPads (hits, message.getFloatVelocity(), message.getNoteNumber());
     }
 
     render (rendered, numSamples - rendered);
     currentGains = targetGains;
+
+    for (auto& phases : lfoPhases)
+        for (auto& phase : phases)
+            phase.start += phase.increment * numSamples;
 
     // The master acts on the main output only.
     const auto master = Kit::dbToGain (kit.masterDb);
@@ -109,7 +146,67 @@ void DrumEngine::updateTargetGains()
         currentGains = targetGains;
 }
 
-void DrumEngine::hitPads (uint64_t padMask, float velocity)
+void DrumEngine::updateLfos (juce::AudioPlayHead* playHead)
+{
+    auto bpm = 120.0, quartersPerBar = 4.0;
+    juce::Optional<double> quarters;
+
+    if (playHead != nullptr)
+        if (const auto position = playHead->getPosition())
+        {
+            if (const auto tempo = position->getBpm(); tempo.hasValue() && *tempo > 0.0)
+                bpm = *tempo;
+
+            if (const auto signature = position->getTimeSignature(); signature.hasValue() && signature->denominator > 0 && signature->numerator > 0)
+                quartersPerBar = 4.0 * signature->numerator / signature->denominator;
+
+            if (position->getIsPlaying())
+                quarters = position->getPpqPosition();
+        }
+
+    for (size_t i = 0; i < lfoPhases.size(); ++i)
+        for (size_t j = 0; j < lfoPhases[i].size(); ++j)
+        {
+            const auto& lfo = kit.pads[i].lfos[j];
+            auto& phase = lfoPhases[i][j];
+
+            // The LFOs never restart with a hit. While the DAW plays, the synced ones are locked to its position.
+            if (lfo.sync)
+            {
+                const auto cycle = Lfo::cycleLength (lfo.rate, lfo.feel, quartersPerBar);
+                phase.increment = bpm / 60.0 / outputRate / cycle;
+
+                if (quarters.hasValue())
+                    phase.start = *quarters / cycle;
+            }
+            else
+            {
+                phase.increment = lfo.hz / outputRate;
+            }
+        }
+}
+
+DrumEngine::Modulation DrumEngine::getModulation (int pad, int position) const
+{
+    Modulation sum {};
+
+    for (size_t i = 0; i < Pad::numLfos; ++i)
+    {
+        const auto& lfo = kit.pads[(size_t) pad].lfos[i];
+
+        if (const auto target = lfo.target.load(); target != Lfo::none)
+        {
+            const auto& phase = lfoPhases[(size_t) pad][i];
+            const auto value = Dsp::lfo (static_cast<Dsp::Wave> (lfo.wave.load()), phase.start + phase.increment * position,
+                                         (uint64_t) pad * Pad::numLfos + i + 1);
+            sum[(size_t) target] += value * lfo.intensity;
+        }
+    }
+
+    return sum;
+}
+
+void DrumEngine::hitPads (uint64_t padMask, float velocity, int note)
 {
     if (padMask == 0)
         return;
@@ -126,12 +223,12 @@ void DrumEngine::hitPads (uint64_t padMask, float velocity)
 
     for (int i = 0; i < Kit::numPads; ++i)
         if ((padMask & Kit::bit (i)) != 0)
-            startVoice (i, velocity);
+            startVoice (i, velocity, note);
 }
 
-void DrumEngine::startVoice (int pad, float velocity)
+void DrumEngine::startVoice (int pad, float velocity, int note)
 {
-    auto sample = kit.getSample (pad);
+    auto sample = kit.getSampleToPlay (pad);
 
     if (sample == nullptr || sample->audio.getNumSamples() == 0)
         return;
@@ -151,13 +248,18 @@ void DrumEngine::startVoice (int pad, float velocity)
             if (! voice.isPlaying() && (target == nullptr || voice.age < target->age))
                 target = &voice;
 
-    target->increment = sample->sampleRate / outputRate;
+    const auto& settings = kit.pads[(size_t) pad];
+
+    *target = {};
     target->sample = std::move (sample);
     target->pad = pad;
-    target->position = 0.0;
-    target->gain = velocity;
+    target->note = note;
     target->age = nextAge++;
-    target->fadeRemaining = -1;
+    target->velocity = Dsp::velocityCurve (velocity, settings.velocityX, settings.velocityY);
+    target->s950 = kit.usesS950 (pad);
+
+    if (settings.touch)
+        target->touchAttack = settings.touchAttackMs * 0.001f * (1.0f - target->velocity);
 }
 
 void DrumEngine::stopVoices (uint64_t padMask)
@@ -167,9 +269,10 @@ void DrumEngine::stopVoices (uint64_t padMask)
             fadeOut (voice);
 }
 
-void DrumEngine::fadeOut (Voice& voice)
+void DrumEngine::fadeOut (Voice& voice, double seconds)
 {
-    voice.fadeRemaining = fadeLength;
+    voice.fadeLength = juce::jmax (1, juce::roundToInt (outputRate * seconds));
+    voice.fadeRemaining = voice.fadeLength;
 }
 
 void DrumEngine::render (int start, int numSamples)
@@ -178,71 +281,178 @@ void DrumEngine::render (int start, int numSamples)
         return;
 
     for (auto& voice : voices)
-        if (voice.sample != nullptr)
-            renderVoice (voice, start, numSamples);
+        for (int done = 0; done < numSamples && voice.sample != nullptr; done += chunkLength)
+            renderChunk (voice, start + done, juce::jmin (chunkLength, numSamples - done));
 }
 
-void DrumEngine::renderVoice (Voice& voice, int start, int numSamples)
+void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
 {
+    const auto& pad = kit.pads[(size_t) voice.pad];
     const auto& audio = voice.sample->audio;
     const auto length = audio.getNumSamples();
-    const auto* sourceLeft = audio.getReadPointer (0);
-    const auto* sourceRight = audio.getNumChannels() > 1 ? audio.getReadPointer (1) : nullptr;
+    const auto numChannels = audio.getNumChannels();
+    const auto sourceRate = voice.sample->sampleRate;
+    const auto modulation = getModulation (voice.pad, start);
+    const auto seconds = static_cast<float> (numSamples / outputRate);
 
-    const auto output = kit.pads[(size_t) voice.pad].output.load();
+    // Envelope.
+    const Dsp::Envelope::Settings adsr {
+        modulateTime (pad.attack, Scale::maxAttack, modulation[Lfo::attack]) + voice.touchAttack,
+        modulateTime (pad.decay, Scale::maxDecay, modulation[Lfo::decay]),
+        juce::jlimit (0.0f, 1.0f, pad.sustain + modulation[Lfo::sustain] * knobDepth),
+        modulateTime (pad.release, Scale::maxRelease, modulation[Lfo::release])
+    };
+
+    if (voice.justStarted)
+        voice.envelope.start (adsr.attack);
+
+    const auto levelBefore = voice.envelope.level;
+    const auto levelAfter = voice.envelope.advance (seconds, adsr);
+
+    // Volume. The LFO only turns the sound down, to silence at full intensity.
+    const auto smoothing = voice.justStarted ? 1.0f : 1.0f - std::exp (-seconds / 0.002f);
+    auto tremoloDepth = 0.0f;
+
+    for (const auto& lfo : pad.lfos)
+        if (lfo.target == Lfo::volume)
+            tremoloDepth += lfo.intensity;
+
+    const auto tremoloTarget = juce::jlimit (0.0f, 1.0f, 1.0f - 0.5f * (tremoloDepth - modulation[Lfo::volume]));
+    const auto tremoloBefore = voice.justStarted ? tremoloTarget : voice.tremolo;
+    voice.tremolo = tremoloBefore + (tremoloTarget - tremoloBefore) * smoothing;
+
+    const auto gainBefore = voice.velocity * levelBefore * tremoloBefore;
+    const auto gainAfter = voice.velocity * levelAfter * voice.tremolo;
+
+    // Filter.
+    auto cutoffTarget = Scale::cutoffToKnob (pad.cutoff) + modulation[Lfo::cutoff] * knobDepth;
+
+    if (pad.velocityToFilter)
+        cutoffTarget -= (1.0f - voice.velocity) * knobDepth;
+
+    cutoffTarget = juce::jlimit (0.0f, 1.0f, cutoffTarget);
+    voice.cutoffKnob += (cutoffTarget - voice.cutoffKnob) * smoothing;
+
+    if (std::abs (cutoffTarget - voice.cutoffKnob) < 1.0e-4f)
+        voice.cutoffKnob = cutoffTarget;
+
+    const auto cutoff = Scale::knobToCutoff (voice.cutoffKnob);
+    const auto resonance = juce::jlimit (0.0f, 1.0f, pad.resonance + modulation[Lfo::resonance] * knobDepth);
+    const auto type = static_cast<FilterType> (pad.filterType.load());
+    const auto filterIsOpen = type == FilterType::lowPass && resonance <= 0.0f && voice.cutoffKnob >= 1.0f;
+
+    Dsp::SvfCoefficients filter;
+    Dsp::Butterworth6::Coefficients s950Filter;
+    Dsp::S950Channel::Coefficients converter;
+
+    if (voice.s950)
+    {
+        s950Filter = Dsp::Butterworth6::Coefficients::make (cutoff, outputRate);
+        converter = Dsp::S950Channel::Coefficients::make (pad.bandwidth, sourceRate);
+    }
+    else if (! filterIsOpen)
+    {
+        filter = Dsp::SvfCoefficients::make (cutoff, outputRate, juce::jmap (resonance, 1.4142136f, 0.1f));
+    }
+
+    // Drummer Touch: the lighter the hit, the more lows are cut. The hardest hit plays the full sample.
+    const auto cutsLows = pad.touch && voice.velocity < 0.999f;
+    Dsp::LowCut::Coefficients lowCut;
+
+    if (cutsLows)
+        lowCut = Dsp::LowCut::Coefficients::make (20.0f * std::pow (pad.touchLowCut / 20.0f, 1.0f - voice.velocity),
+                                                  outputRate, pad.touchSlope);
+
+    // Pitch.
+    const auto ratio = Kit::pitchRatio ((float) pad.pitch + (float) pad.fine / 100.0f + modulation[Lfo::pitch] * pitchDepth);
+    const auto increment = ratio * sourceRate / outputRate;
+    const auto ticks = ratio * Dsp::S950Channel::rateForBandwidth (pad.bandwidth) / outputRate;
+
+    // Output.
+    const auto output = pad.output.load();
     const auto stereo = Outputs::isStereo (output);
     const auto& bus = buses[(size_t) output];
-
     const auto& from = currentGains[(size_t) voice.pad];
     const auto& to = targetGains[(size_t) voice.pad];
 
-    // Cubic interpolation. When the position is a whole number it returns the sample itself.
-    const auto read = [length] (const float* data, int index, float t)
-    {
-        const auto at = [&] (int i) { return juce::isPositiveAndBelow (i, length) ? data[i] : 0.0f; };
-        const auto y0 = at (index - 1), y1 = at (index), y2 = at (index + 1), y3 = at (index + 2);
-        const auto a = 0.5f * (3.0f * (y1 - y2) + y3 - y0);
-        const auto b = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
-        const auto c = 0.5f * (y2 - y0);
-        return ((a * t + b) * t + c) * t + y1;
-    };
+    voice.justStarted = false;
 
-    for (int i = start; i < start + numSamples; ++i)
+    for (int i = 0; i < numSamples; ++i)
     {
-        const auto index = static_cast<int> (voice.position);
+        // The filters may still be ringing when the sample ends, so they get a short fade.
+        if (voice.fadeRemaining < 0
+            && (voice.s950 ? voice.channels[0].s950.isFinished (length) : voice.position >= length))
+            fadeOut (voice, filterIsOpen && ! cutsLows && ! voice.s950 ? 0.0 : 0.05);
 
-        if (index >= length || voice.fadeRemaining == 0)
+        if (voice.fadeRemaining == 0)
         {
             voice.sample = nullptr;
             return;
         }
 
-        const auto t = static_cast<float> (voice.position - index);
-        const auto left = read (sourceLeft, index, t);
-        const auto right = sourceRight != nullptr ? read (sourceRight, index, t) : left;
+        std::array<float, 2> sides {};
 
-        auto gain = voice.gain;
+        for (int side = 0; side < numChannels; ++side)
+        {
+            const auto* data = audio.getReadPointer (side);
+            auto& channel = voice.channels[(size_t) side];
+            float x;
+
+            if (voice.s950)
+            {
+                x = channel.s950Filter.process (channel.s950.process (data, length, converter, ticks), s950Filter);
+            }
+            else
+            {
+                const auto index = static_cast<int> (juce::jmin (voice.position, (double) length + 4.0));
+                const auto at = [&] (int n) { return juce::isPositiveAndBelow (n, length) ? data[n] : 0.0f; };
+                x = Dsp::cubic (at (index - 1), at (index), at (index + 1), at (index + 2), static_cast<float> (voice.position - index));
+
+                if (voice.position >= length)
+                    x = 0.0f;
+
+                if (filterIsOpen)
+                {
+                    channel.filter.follow (x);
+                }
+                else
+                {
+                    const auto y = channel.filter.process (x, filter);
+                    x = type == FilterType::lowPass ? y.low : type == FilterType::highPass ? y.high : y.band * filter.k;
+                }
+            }
+
+            sides[(size_t) side] = cutsLows ? channel.lowCut.process (x, lowCut) : x;
+        }
+
+        voice.position += increment;
+
+        const auto left = sides[0];
+        const auto right = numChannels > 1 ? sides[1] : left;
+
+        auto gain = gainBefore + (gainAfter - gainBefore) * static_cast<float> (i + 1) / static_cast<float> (numSamples);
 
         if (voice.fadeRemaining > 0)
-            gain *= static_cast<float> (voice.fadeRemaining--) / static_cast<float> (fadeLength);
+            gain *= static_cast<float> (voice.fadeRemaining--) / static_cast<float> (voice.fadeLength);
 
-        const auto progress = static_cast<float> (i + 1) / static_cast<float> (blockLength);
+        const auto progress = static_cast<float> (start + i + 1) / static_cast<float> (blockLength);
         const auto ramp = [progress] (float a, float b) { return a + (b - a) * progress; };
 
         if (stereo)
         {
             if (bus.left != nullptr)
-                bus.left[i] += left * gain * ramp (from.left, to.left);
+                bus.left[start + i] += left * gain * ramp (from.left, to.left);
 
             if (bus.right != nullptr)
-                bus.right[i] += right * gain * ramp (from.right, to.right);
+                bus.right[start + i] += right * gain * ramp (from.right, to.right);
         }
         else if (bus.left != nullptr)
         {
             // Half of each side, so that a sample keeps the same level on a mono output.
-            bus.left[i] += 0.5f * (left + right) * gain * ramp (from.mono, to.mono);
+            bus.left[start + i] += 0.5f * (left + right) * gain * ramp (from.mono, to.mono);
         }
-
-        voice.position += voice.increment;
     }
+
+    if (voice.envelope.isFinished())
+        voice.sample = nullptr;
 }

@@ -24,8 +24,10 @@ endif()
 set(BDRUMPC_SOURCES
     Source/DrumEngine.cpp
     Source/Kit.cpp
+    Source/PadPanel.cpp
     Source/PluginEditor.cpp
     Source/PluginProcessor.cpp
+    Source/TimeStretch.cpp
     Source/Widgets.cpp)
 
 set(BDRUMPC_DEFINITIONS

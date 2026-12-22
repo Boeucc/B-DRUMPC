@@ -75,6 +75,19 @@ juce::String BDrumpcProcessor::loadSample (int pad, const juce::File& file)
     return error;
 }
 
+juce::String BDrumpcProcessor::applyStretch (int pad, TimeStretch::Settings settings)
+{
+    const auto error = kit.applyStretch (pad, settings);
+
+    if (error.isEmpty())
+    {
+        engine.stopPad (pad);
+        kitChanged();
+    }
+
+    return error;
+}
+
 void BDrumpcProcessor::kitChanged()
 {
     updateHostDisplay (ChangeDetails{}.withNonParameterStateChanged (true));

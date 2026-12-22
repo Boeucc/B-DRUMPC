@@ -3,35 +3,14 @@
 namespace
 {
     const juce::Rectangle<int> lcdArea { 38, 86, 682, 316 }, lcdBezel { 24, 72, 710, 344 },
-                               padTray { 108, 432, 626, 592 }, sidePanel { 754, 72, 502, 952 };
-
-    juce::String dbText (float db)
-    {
-        return db <= Kit::minDb ? "-inf dB" : (db > 0.0f ? "+" : "") + juce::String (db, 1) + " dB";
-    }
-
-    juce::String panText (float pan)
-    {
-        const auto amount = juce::roundToInt (std::abs (pan) * 50.0f);
-        return amount == 0 ? juce::String ("C") : (pan < 0.0f ? "L" : "R") + juce::String (amount);
-    }
-
-    juce::String chokeText (uint64_t mask)
-    {
-        juce::StringArray names;
-
-        for (int i = 0; i < Kit::numPads; ++i)
-            if ((mask & Kit::bit (i)) != 0)
-                names.add (Kit::padName (i));
-
-        return names.isEmpty() ? juce::String ("None") : names.joinIntoString (", ");
-    }
+                               padTray { 108, 432, 626, 592 };
 }
 
 MainView::MainView (BDrumpcProcessor& p)
     : processor (p),
+      s950Button ("S950 on all pads", FlatButton::panelStyle(), uiFont (15.0f, true)),
       loadButton ("Load sample", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      chokeButton ("None", FlatButton::panelStyle(), uiFont (13.0f, true))
+      panel (p)
 {
     const auto addLabel = [this] (juce::Label& label, const juce::String& text, const juce::Font& font,
                                   juce::Justification justification = juce::Justification::centredLeft)
@@ -42,13 +21,6 @@ MainView::MainView (BDrumpcProcessor& p)
         label.setBorderSize ({});
         label.setInterceptsMouseClicks (false, false);
         addAndMakeVisible (label);
-    };
-
-    const auto addSlider = [this] (juce::Slider& slider, double low, double high, double step)
-    {
-        slider.setRange (low, high, step);
-        slider.setDoubleClickReturnValue (true, 0.0);
-        addAndMakeVisible (slider);
     };
 
     addLabel (title, "B-DRUMPC", uiFont (30.0f, true));
@@ -63,7 +35,17 @@ MainView::MainView (BDrumpcProcessor& p)
     channelBox.onChange = [this] { processor.kit.midiChannel = channelBox.getSelectedId(); edited(); };
     addAndMakeVisible (channelBox);
 
-    addSlider (masterSlider, Kit::minDb, Kit::maxDb, 0.5);
+    s950Button.onClick = [this]
+    {
+        auto& everywhere = processor.kit.s950OnAllPads;
+        everywhere = ! everywhere;
+        edited();
+    };
+    addAndMakeVisible (s950Button);
+
+    masterSlider.setRange (Kit::minDb, Kit::maxDb, 0.5);
+    masterSlider.setDoubleClickReturnValue (true, 0.0);
+    addAndMakeVisible (masterSlider);
     masterSlider.setTitle ("Master");
     masterSlider.onValueChange = [this] { processor.kit.masterDb = (float) masterSlider.getValue(); edited(); };
 
@@ -97,6 +79,7 @@ MainView::MainView (BDrumpcProcessor& p)
             processor.engine.triggerPad (pad());
             selectPad (pad());
         };
+        button->onRelease = [this] { processor.engine.releasePad (processor.selectedPad); };
         button->muteButton.onClick = [this, pad]
         {
             auto& mute = processor.kit.pads[(size_t) pad()].mute;
@@ -112,58 +95,13 @@ MainView::MainView (BDrumpcProcessor& p)
         addAndMakeVisible (button);
     }
 
-    addLabel (padTitle, {}, uiFont (22.0f, true));
-    addLabel (noteLabel, "Note", uiFont (14.0f, true));
-    addLabel (outputLabel, "Output", uiFont (14.0f, true));
-    addLabel (chokeLabel, "Choked by", uiFont (14.0f, true));
-
-    for (int i = 0; i < 128; ++i)
-        noteBox.addItem (Kit::noteName (i), i + 1);
-
-    noteBox.setTitle ("Note");
-    noteBox.onChange = [this] { selected().note = noteBox.getSelectedId() - 1; edited(); };
-    addAndMakeVisible (noteBox);
-
-    for (int i = 0; i < Outputs::total; ++i)
-        outputBox.addItem (Outputs::name (i), i + 1);
-
-    outputBox.setTitle ("Output");
-    outputBox.onChange = [this] { selected().output = outputBox.getSelectedId() - 1; edited(); };
-    addAndMakeVisible (outputBox);
-
-    chokeButton.setTitle ("Choked by");
-    chokeButton.onClick = [this]
-    {
-        if (chokeList.isVisible())
-            chokeList.setVisible (false);
-        else
-            chokeList.show (processor.selectedPad, selected().chokedBy, processor.kit);
-    };
-    addAndMakeVisible (chokeButton);
-
-    chokeList.onChange = [this] (uint64_t mask) { selected().chokedBy = mask; edited(); };
-    chokeList.onClose = [this] { chokeList.setVisible (false); };
-    addChildComponent (chokeList);
-
-    addLabel (soundTitle, "Sound", uiFont (16.0f, true));
-    addLabel (volumeLabel, "Volume", uiFont (14.0f, true), juce::Justification::centred);
-    addLabel (volumeValue, {}, uiFont (13.0f, true), juce::Justification::centred);
-    addLabel (panLabel, "Pan", uiFont (14.0f, true), juce::Justification::centred);
-    addLabel (panValue, {}, uiFont (13.0f, true), juce::Justification::centred);
-
-    for (auto* knob : { &volumeKnob, &panKnob })
-        knob->setRotaryParameters (juce::degreesToRadians (225.0f), juce::degreesToRadians (495.0f), true);
-
-    addSlider (volumeKnob, Kit::minDb, Kit::maxDb, 0.1);
-    volumeKnob.setSkewFactorFromMidPoint (-12.0);
-    volumeKnob.setTitle ("Volume");
-    volumeKnob.onValueChange = [this] { selected().volumeDb = (float) volumeKnob.getValue(); edited(); };
-    addSlider (panKnob, -1.0, 1.0, 0.02);
-    panKnob.setTitle ("Pan");
-    panKnob.onValueChange = [this] { selected().pan = (float) panKnob.getValue(); edited(); };
+    panel.onEdit = [this] { edited(); };
+    panel.onMessage = [this] (const juce::String& message) { showError (message); };
+    addAndMakeVisible (panel);
 
     setSize (width, height);
     shownRestoreCount = processor.getRestoreCount();
+    panel.reset();
     refresh();
     startTimerHz (10);
 }
@@ -178,7 +116,7 @@ void MainView::timerCallback()
     if (const auto count = processor.getRestoreCount(); count != shownRestoreCount)
     {
         shownRestoreCount = count;
-        chokeList.setVisible (false);
+        panel.reset();
         lcdMessage.setText ({}, juce::dontSendNotification);
         refresh();
     }
@@ -186,8 +124,10 @@ void MainView::timerCallback()
 
 void MainView::selectPad (int pad)
 {
-    processor.selectedPad = pad;
-    chokeList.setVisible (false);
+    // Hitting the same pad again keeps the values typed in the panel.
+    if (std::exchange (processor.selectedPad, pad) != pad)
+        panel.reset();
+
     lcdMessage.setText ({}, juce::dontSendNotification);
     refresh();
 }
@@ -224,6 +164,7 @@ void MainView::chooseSample()
 
                               lastFolder = file.getParentDirectory();
                               const auto error = processor.loadSample (pad, file);
+                              panel.reset();
                               refresh();
                               showError (error);
                           });
@@ -236,6 +177,7 @@ void MainView::refresh()
     const auto quietly = juce::dontSendNotification;
 
     channelBox.setSelectedId (kit.midiChannel, quietly);
+    s950Button.setToggleState (kit.s950OnAllPads, quietly);
     masterSlider.setValue (kit.masterDb, quietly);
     masterValue.setText (dbText (kit.masterDb), quietly);
 
@@ -254,7 +196,7 @@ void MainView::refresh()
         const auto& pad = kit.pads[(size_t) index];
 
         PadButton::Content content;
-        content.id = Kit::padName (index);
+        content.id = Kit::padName (index) + (kit.usesS950 (index) ? "  S950" : "");
         content.note = Kit::noteName (pad.note);
         content.sampleName = sampleName (index);
         content.output = Outputs::name (pad.output);
@@ -265,22 +207,13 @@ void MainView::refresh()
         padButtons[i]->setContent (content);
     }
 
-    const auto& pad = selected();
-    const auto heading = Kit::padName (processor.selectedPad) + " " + sampleName (processor.selectedPad);
-    lcdName.setText (heading, quietly);
-    padTitle.setText (heading, quietly);
+    lcdName.setText (Kit::padName (processor.selectedPad) + " " + sampleName (processor.selectedPad), quietly);
 
     const auto sample = kit.getSample (processor.selectedPad);
     const auto channels = sample != nullptr ? sample->audio.getNumChannels() : 0;
     lcdChannels.setText (channels == 0 ? "" : channels == 1 ? "Mono" : "Stereo", quietly);
 
-    noteBox.setSelectedId (pad.note + 1, quietly);
-    outputBox.setSelectedId (pad.output + 1, quietly);
-    chokeButton.setButtonText (chokeText (pad.chokedBy));
-    volumeKnob.setValue (pad.volumeDb, quietly);
-    volumeValue.setText (dbText (pad.volumeDb), quietly);
-    panKnob.setValue (pad.pan, quietly);
-    panValue.setText (panText (pad.pan), quietly);
+    panel.refresh();
 }
 
 void MainView::paint (juce::Graphics& g)
@@ -293,18 +226,15 @@ void MainView::paint (juce::Graphics& g)
     g.fillRoundedRectangle (lcdArea.toFloat(), 4.0f);
     g.setColour (Colours::padTray);
     g.fillRoundedRectangle (padTray.toFloat(), 8.0f);
-    g.setColour (Colours::panel);
-    g.fillRoundedRectangle (sidePanel.toFloat(), 8.0f);
-    g.setColour (Colours::divider);
-    g.fillRect (sidePanel.getX() + 18, 296, sidePanel.getWidth() - 36, 1);
 }
 
 void MainView::resized()
 {
     title.setBounds (24, 20, 300, 36);
-    channelLabel.setBounds (780, 20, 110, 36);
-    channelBox.setBounds (896, 21, 60, 34);
-    masterLabel.setBounds (980, 20, 60, 36);
+    channelLabel.setBounds (684, 20, 96, 36);
+    channelBox.setBounds (786, 21, 56, 34);
+    s950Button.setBounds (856, 21, 138, 34);
+    masterLabel.setBounds (1000, 20, 46, 36);
     masterSlider.setBounds (1046, 20, 140, 36);
     masterValue.setBounds (1192, 20, 64, 36);
 
@@ -327,22 +257,7 @@ void MainView::resized()
                                                           inner.getY() + (float) (3 - i / 4) * (padHeight + 12.0f),
                                                           padWidth, padHeight).expanded (4.0f).toNearestInt());
 
-    padTitle.setBounds (772, 86, 466, 28);
-    noteLabel.setBounds (772, 122, 34, 28);
-    noteBox.setBounds (808, 122, 80, 28);
-    outputLabel.setBounds (900, 122, 46, 28);
-    outputBox.setBounds (948, 122, 110, 28);
-    chokeLabel.setBounds (1070, 122, 68, 28);
-    chokeButton.setBounds (1140, 122, 98, 28);
-    chokeList.setBounds (1008, 156, 230, 330);
-
-    soundTitle.setBounds (772, 306, 100, 28);
-    volumeLabel.setBounds (921, 342, 74, 18);
-    volumeKnob.setBounds (926, 363, 64, 64);
-    volumeValue.setBounds (921, 430, 74, 17);
-    panLabel.setBounds (996, 342, 74, 18);
-    panKnob.setBounds (1001, 363, 64, 64);
-    panValue.setBounds (996, 430, 74, 17);
+    panel.setTopLeftPosition (754, 72);
 }
 
 //==============================================================================
