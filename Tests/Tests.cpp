@@ -300,6 +300,25 @@ public:
             }
         }
 
+        beginTest ("A MIDI part that loops in the DAW never overlaps a long sample with itself");
+        {
+            Rig rig;
+            rig.plugin.loadSample (0, mono);    // one second, longer than the part
+
+            for (int pass = 0; pass < 20; ++pass)
+            {
+                rig.process ({ { hit (36), 0 } });
+                near (rig.buffer.getSample (0, 200), 0.5f);
+
+                for (int i = 0; i < 10; ++i)
+                {
+                    rig.process ({ { juce::MidiMessage::noteOff (10, 36), 0 } });
+                    near (rig.peak (0), 0.5f);
+                    expectEquals (rig.plugin.engine.getNumPlayingVoices(), 1);
+                }
+            }
+        }
+
         beginTest ("All 64 pads play together, and fast hits never pile up");
         {
             Rig rig;
