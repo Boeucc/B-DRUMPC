@@ -967,7 +967,7 @@ public:
             const auto restores = third.plugin.getRestoreCount();
             expect (early == state);
             expect (third.plugin.effects.getInstance (1) == nullptr);
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            wait (200);
             expect (third.plugin.effects.getInstance (1) != nullptr);
             expectEquals (third.plugin.getRestoreCount(), restores + 1);
             check (third);
@@ -1028,6 +1028,57 @@ public:
             stop = true;
             audio.join();
         }
+    }
+
+    static void wait (int milliseconds)     { juce::MessageManager::getInstance()->runDispatchLoopUntil (milliseconds); }
+
+    /** Sends a click through the window, as the operating system does. */
+    static void click (juce::Component& target)
+    {
+        const auto send = [safe = juce::Component::SafePointer<juce::Component> (&target)] (int buttons)
+        {
+            if (safe == nullptr || safe->getPeer() == nullptr)
+                return;
+
+            auto* peer = safe->getPeer();
+            const auto position = peer->globalToLocal (safe->localPointToGlobal (safe->getLocalBounds().toFloat().getCentre()));
+            juce::ModifierKeys::currentModifiers = juce::ModifierKeys (buttons);
+            peer->handleMouseEvent (juce::MouseInputSource::InputSourceType::mouse, position, juce::ModifierKeys (buttons),
+                                    juce::MouseInputSource::defaultPressure, juce::MouseInputSource::defaultOrientation, juce::Time::currentTimeMillis());
+        };
+
+        send (0);
+        wait (100);
+        send (juce::ModifierKeys::leftButtonModifier);
+        wait (50);
+        send (0);
+        wait (400);
+    }
+
+    static juce::Component* findMenuItem (const juce::String& text)
+    {
+        const std::function<juce::Component* (juce::Component&)> search = [&] (juce::Component& parent) -> juce::Component*
+        {
+            for (auto* child : parent.getChildren())
+            {
+                if (auto* handler = child->getAccessibilityHandler(); handler != nullptr && handler->getRole() == juce::AccessibilityRole::menuItem
+                                                                          && handler->getTitle() == text)
+                    return child;
+
+                if (auto* found = search (*child))
+                    return found;
+            }
+
+            return nullptr;
+        };
+
+        auto& desktop = juce::Desktop::getInstance();
+
+        for (int i = 0; i < desktop.getNumComponents(); ++i)
+            if (auto* found = search (*desktop.getComponent (i)))
+                return found;
+
+        return nullptr;
     }
 
     /** Set BDRUMPC_SCREENSHOT to a PNG path to look at the interface. */
@@ -1871,14 +1922,42 @@ public:
             view->openEffect (1);
             expectEquals (numWindows(), 2);
             expect (juce::TopLevelWindow::getTopLevelWindow (0)->getWidth() > 100);
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            wait (300);
             plugin.removeEffect (0);
             expectEquals (numWindows(), 1);
             dynamic_cast<juce::DocumentWindow*> (juce::TopLevelWindow::getTopLevelWindow (0))->closeButtonPressed();
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            wait (100);
             expectEquals (numWindows(), 0);
-            view->openEffect (1);
-            expectEquals (numWindows(), 1);
+
+            // The whole way with the mouse: click the slot, choose Open.
+            view->refresh();
+            editor->addToDesktop (0);
+            editor->setVisible (true);
+            wait (300);
+            auto* slotButton = findButton (*editor, "B-DRUMPC Test Effect");
+            expect (slotButton != nullptr);
+
+            for (int i = 0; i < 3; ++i)
+            {
+                // The second time the window is already open; before the third it is closed.
+                if (i == 2)
+                {
+                    dynamic_cast<juce::DocumentWindow*> (juce::TopLevelWindow::getTopLevelWindow (0))->closeButtonPressed();
+                    wait (100);
+                    expectEquals (numWindows(), 0);
+                }
+
+                click (*slotButton);
+                auto* item = findMenuItem ("Open");
+                expect (item != nullptr, "The menu did not open, time " + juce::String (i + 1));
+
+                if (item != nullptr)
+                    click (*item);
+
+                wait (300);
+                expectEquals (numWindows(), 1);
+            }
+
             editor.reset();
             expectEquals (numWindows(), 0);
             expect (plugin.effects.getInstance (1) != nullptr);
