@@ -2024,7 +2024,9 @@ public:
             editor->setVisible (true);
 
             // A real click brings the application to the front, and menus close when it is not there.
+           #if JUCE_MAC
             juce::Process::setDockIconVisible (true);
+           #endif
             juce::Process::makeForegroundProcess();
             wait (1000);
             auto* slotButton = findButton (*editor, "B-DRUMPC Test Effect");
