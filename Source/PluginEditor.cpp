@@ -8,6 +8,7 @@ namespace
 
 MainView::MainView (BDrumpcProcessor& p)
     : processor (p),
+      presetButton ("Preset", FlatButton::panelStyle(), uiFont (15.0f, true)),
       s950Button ("S950 on all pads", FlatButton::panelStyle(), uiFont (15.0f, true)),
       display (p),
       panel (p)
@@ -35,6 +36,9 @@ MainView::MainView (BDrumpcProcessor& p)
     channelBox.onChange = [this] { processor.kit.midiChannel = channelBox.getSelectedId(); edited(); };
     addAndMakeVisible (channelBox);
 
+    presetButton.onClick = [this] { showPresetMenu(); };
+    addAndMakeVisible (presetButton);
+
     s950Button.onClick = [this]
     {
         auto& everywhere = processor.kit.s950OnAllPads;
@@ -51,6 +55,13 @@ MainView::MainView (BDrumpcProcessor& p)
 
     display.onEdit = [this] { edited(); };
     display.onLoad = [this] { chooseSample(); };
+    display.onClear = [this]
+    {
+        processor.clearPad (processor.selectedPad);
+        panel.reset();
+        display.reset();
+        refresh();
+    };
     display.onAssigned = [this] (int firstPad)
     {
         // The slices may have replaced the sample that is shown.
@@ -200,6 +211,16 @@ void MainView::chooseSample()
                           });
 }
 
+void MainView::showPresetMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem ("Init", [this]
+    {
+        display.ask ("Init empties all the pads and resets every setting. Continue?", "Init", [this] { processor.init(); timerCallback(); });
+    });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (presetButton).withDeletionCheck (*this));
+}
+
 void MainView::refresh()
 {
     const auto& kit = processor.kit;
@@ -256,7 +277,8 @@ void MainView::paint (juce::Graphics& g)
 
 void MainView::resized()
 {
-    title.setBounds (24, 20, 300, 36);
+    title.setBounds (24, 20, 176, 36);
+    presetButton.setBounds (206, 21, 84, 34);
     channelLabel.setBounds (684, 20, 96, 36);
     channelBox.setBounds (786, 21, 56, 34);
     s950Button.setBounds (856, 21, 138, 34);

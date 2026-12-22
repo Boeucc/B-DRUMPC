@@ -530,6 +530,37 @@ public:
             expect (rig.plugin.assignSlices (9, { { 0, 1 } }).isNotEmpty());
         }
 
+        beginTest ("Clearing a pad and Init");
+        {
+            Rig rig;
+            auto& kit = rig.plugin.kit;
+            rig.plugin.loadSample (0, breakFile);
+            rig.plugin.loadSample (1, mono);
+            kit.pads[0].s950 = true;
+            rig.plugin.applyStretch (0, { 150, 1000, true });
+            edit (rig, [] (auto& e) { e.loop = true; });
+            rig.process ({ { hit (36), 0 }, { hit (37), 0 } });
+            rig.plugin.clearPad (0);
+            rig.process();
+            expectEquals (rig.plugin.engine.getNumPlayingVoices(), 1);
+            expect (kit.getSample (0) == nullptr && kit.getSampleToPlay (0) == nullptr && kit.getSample (1) != nullptr);
+            expect (kit.getEdit (0) == SampleEdit{} && kit.getStretch (0) == TimeStretch::Settings{});
+
+            // After Init the plug-in saves the same state as a new one.
+            kit.masterDb = -10.0f;
+            kit.midiChannel = 3;
+            kit.s950OnAllPads = true;
+            kit.pads[5].pitch = 7;
+            kit.pads[6].chokedBy = 1;
+            kit.pads[7].note = 1;
+            rig.plugin.selectedPad = 20;
+            rig.plugin.init();
+            rig.process();
+            expectEquals (rig.plugin.engine.getNumPlayingVoices(), 0);
+            expect (kit.toValueTree().isEquivalentTo (BDrumpcProcessor().kit.toValueTree()));
+            expectEquals (rig.plugin.selectedPad, 0);
+        }
+
         beginTest ("Mouse on the display");
         {
             BDrumpcProcessor plugin;
@@ -622,6 +653,13 @@ public:
             click ("Assign to pads");
             click ("Assign");
             expect (plugin.kit.getSample (63) != nullptr);
+
+            // Clearing a pad and Init ask first.
+            click ("Clear pad");
+            expect (plugin.kit.getSample (0) != nullptr);
+            saveScreenshot (*editor, "clear");
+            click ("Cancel");
+            expect (plugin.kit.getSample (0) != nullptr);
 
             // Outside the pads nothing happens.
             drag (wave, inWave, wave, { 300.0f, 65.0f });

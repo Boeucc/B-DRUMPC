@@ -354,6 +354,18 @@ size_t Kit::getFileBytes (uint64_t ignoredPads) const
     return total;
 }
 
+void Kit::clearSample (int pad)
+{
+    const juce::ScopedLock lock (storageLock);
+    setSample (pad, nullptr, {}, {});
+}
+
+void Kit::reset()
+{
+    // A saved kit without pads restores everything to its starting value.
+    fromValueTree (juce::ValueTree (ID::KIT));
+}
+
 SampleData::Ptr Kit::stretchSample (const SampleData& original, TimeStretch::Settings settings)
 {
     if (settings.percent == 100 || original.audio.getNumSamples() == 0

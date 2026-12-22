@@ -75,6 +75,25 @@ juce::String BDrumpcProcessor::loadSample (int pad, const juce::File& file)
     return error;
 }
 
+void BDrumpcProcessor::clearPad (int pad)
+{
+    kit.clearSample (pad);
+    engine.stopPad (pad);
+    kitChanged();
+}
+
+void BDrumpcProcessor::init()
+{
+    kit.reset();
+    engine.stopAllPads();
+    selectedPad = 0;
+    selectedLfo = 0;
+    shownBank = 0;
+    firstSlicePad = Kit::padsPerBank;
+    ++restoreCount;
+    kitChanged();
+}
+
 juce::String BDrumpcProcessor::applyStretch (int pad, TimeStretch::Settings settings)
 {
     const auto error = kit.applyStretch (pad, settings);

@@ -24,6 +24,7 @@ private:
     void selectPad (int pad);
     void edited();
     void chooseSample();
+    void showPresetMenu();
     void showBank (int bank);
     int dragSlice (juce::Point<int> screenPosition, bool dropped);
 
@@ -35,7 +36,7 @@ private:
 
     juce::Label title, channelLabel, masterLabel, masterValue;
     juce::ComboBox channelBox;
-    FlatButton s950Button;
+    FlatButton presetButton, s950Button;
     juce::Slider masterSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
 
     SampleDisplay display;

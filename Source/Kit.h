@@ -177,6 +177,12 @@ public:
     juce::String loadSample (int pad, const juce::File& file);
     SampleData::Ptr getSample (int pad) const;
 
+    /** Takes the sample off the pad. */
+    void clearSample (int pad);
+
+    /** Empties every pad and brings every setting back to its starting value. */
+    void reset();
+
     /** True if the pad plays in S950 mode, because of its own switch or the global one. */
     bool usesS950 (int pad) const   { return s950OnAllPads || pads[(size_t) pad].s950; }
 

@@ -36,6 +36,11 @@ public:
     /** Returns an error message for the user, or an empty string. */
     juce::String loadSample (int pad, const juce::File& file);
 
+    void clearPad (int pad);
+
+    /** Brings the whole plug-in back to its initial state. */
+    void init();
+
     /** Returns an error message for the user, or an empty string. */
     juce::String applyStretch (int pad, TimeStretch::Settings settings);
 
@@ -45,7 +50,7 @@ public:
     /** Tells the host that the project has unsaved changes. Call it after changing the kit. */
     void kitChanged();
 
-    /** Goes up whenever a saved kit is restored, so that the editor knows when to refresh. */
+    /** Goes up whenever the whole kit is replaced, so that the editor knows when to refresh. */
     int getRestoreCount() const                                     { return restoreCount.load(); }
 
     Kit kit;

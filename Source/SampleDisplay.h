@@ -70,6 +70,7 @@ public:
 
     std::function<void()> onEdit;                       // the sample is heard differently
     std::function<void()> onLoad;                       // "Load sample" was pressed
+    std::function<void()> onClear;                      // the user confirmed "Clear pad"
     std::function<void (int firstPad)> onAssigned;      // slices were copied to pads
 
     /** A slice is being dragged outside the waveform. Returns the pad under the mouse, or -1. */
@@ -83,27 +84,30 @@ public:
 
     void showMessage (const juce::String& message);
 
+    /** Asks for a confirmation in place of the last two rows. */
+    void ask (const juce::String& text, const juce::String& yes, std::function<void()> onYes);
+
     void paint (juce::Graphics&) override;
     void resized() override;
 
 private:
     struct Question
     {
-        std::vector<Kit::SliceTarget> targets;
-        int numLeftOut = 0;
+        juce::String text, yes;
+        std::function<void()> onYes;
     };
 
     SampleEdit getEdit() const                          { return processor.kit.getEdit (processor.selectedPad); }
     void change (const SampleEdit& edit, Kit::Detect detect = Kit::Detect::nothing);
     void setZoom (double newZoom);
-    void requestAssign (std::vector<Kit::SliceTarget> targets, int numLeftOut);
+    void requestAssign (const std::vector<Kit::SliceTarget>& targets, int numLeftOut);
     void assign (const std::vector<Kit::SliceTarget>& targets);
-    juce::String questionText() const;
+    juce::String describeAssign (const std::vector<Kit::SliceTarget>& targets, int numLeftOut) const;
 
     BDrumpcProcessor& processor;
 
     juce::Label nameLabel, bpmLabel, channelsLabel;
-    FlatButton halveButton, doubleButton, loadButton;
+    FlatButton halveButton, doubleButton, clearButton, loadButton;
 
     WaveView wave;
     juce::Slider positionSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };

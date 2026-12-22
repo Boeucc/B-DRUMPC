@@ -333,6 +333,7 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     : processor (p),
       halveButton (":2", FlatButton::lcdStyle(), lcdFont (14.0f)),
       doubleButton ("x2", FlatButton::lcdStyle(), lcdFont (14.0f)),
+      clearButton ("Clear pad", FlatButton::lcdStyle(), lcdFont (14.0f)),
       loadButton ("Load sample", FlatButton::lcdStyle(), lcdFont (14.0f)),
       assignButton ("Assign to pads", FlatButton::lcdStyle(), lcdFont (14.0f)),
       loopButton ("Loop", FlatButton::lcdStyle(), lcdFont (14.0f)),
@@ -375,7 +376,7 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     addLabel (questionLabel, {}, 14.0f, Justify::centredLeft);
     messageLabel.setColour (juce::Label::textColourId, Colours::lcdError);
 
-    for (auto* button : { &halveButton, &doubleButton, &loadButton, &assignButton, &loopButton, &reverseButton, &normalizeButton,
+    for (auto* button : { &halveButton, &doubleButton, &clearButton, &loadButton, &assignButton, &loopButton, &reverseButton, &normalizeButton,
                           &fadeInButton, &fadeOutButton, &sliceButton, &zoomOutButton, &zoomInButton, &deleteButton,
                           &yesButton, &cancelButton })
         addAndMakeVisible (button);
@@ -387,6 +388,12 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     deleteButton.setTitle ("Delete the selected cut");
 
     loadButton.onClick = [this] { onLoad(); };
+    clearButton.onClick = [this]
+    {
+        if (const auto sample = processor.kit.getSample (processor.selectedPad))
+            ask ("Clear pad " + Kit::padName (processor.selectedPad) + "? Its sample " + sample->name + " will be removed.",
+                 "Clear", [this] { onClear(); });
+    };
 
     const auto setFactor = [this] (float factor)
     {
@@ -514,13 +521,13 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
         for (int i = 0; i < numThatFit; ++i)
             targets.push_back ({ i, firstPad + i });
 
-        requestAssign (std::move (targets), numSlices - numThatFit);
+        requestAssign (targets, numSlices - numThatFit);
     };
 
     yesButton.onClick = [this]
     {
         if (const auto answered = std::exchange (question, std::nullopt))
-            assign (answered->targets);
+            answered->onYes();
     };
     cancelButton.onClick = [this] { question.reset(); refresh(); };
     yesButton.setToggleState (true, juce::dontSendNotification);
@@ -546,6 +553,13 @@ void SampleDisplay::showMessage (const juce::String& message)
     refresh();
 }
 
+void SampleDisplay::ask (const juce::String& text, const juce::String& yes, std::function<void()> onYes)
+{
+    messageLabel.setText ({}, juce::dontSendNotification);
+    question = Question { text, yes, std::move (onYes) };
+    refresh();
+}
+
 void SampleDisplay::change (const SampleEdit& edit, Kit::Detect detect)
 {
     question.reset();
@@ -565,20 +579,14 @@ void SampleDisplay::setZoom (double newZoom)
     refresh();
 }
 
-void SampleDisplay::requestAssign (std::vector<Kit::SliceTarget> targets, int numLeftOut)
+void SampleDisplay::requestAssign (const std::vector<Kit::SliceTarget>& targets, int numLeftOut)
 {
-    messageLabel.setText ({}, juce::dontSendNotification);
     const auto replaces = std::any_of (targets.begin(), targets.end(), [this] (auto& t) { return processor.kit.getSample (t.pad) != nullptr; });
 
     if (numLeftOut > 0 || replaces)
-    {
-        question = Question { std::move (targets), numLeftOut };
-        refresh();
-    }
+        ask (describeAssign (targets, numLeftOut), replaces ? "Replace" : "Assign", [this, targets] { assign (targets); });
     else
-    {
         assign (targets);
-    }
 }
 
 void SampleDisplay::assign (const std::vector<Kit::SliceTarget>& targets)
@@ -592,9 +600,8 @@ void SampleDisplay::assign (const std::vector<Kit::SliceTarget>& targets)
         onAssigned (targets.front().pad);
 }
 
-juce::String SampleDisplay::questionText() const
+juce::String SampleDisplay::describeAssign (const std::vector<Kit::SliceTarget>& targets, int numLeftOut) const
 {
-    const auto& [targets, numLeftOut] = *question;
     const auto first = targets.front();
     const auto numReplaced = std::count_if (targets.begin(), targets.end(), [this] (auto& t) { return processor.kit.getSample (t.pad) != nullptr; });
     const auto count = [] (auto number) { return juce::String ((int) number); };
@@ -683,9 +690,8 @@ void SampleDisplay::refresh()
 
     if (asking)
     {
-        questionLabel.setText (questionText(), quietly);
-        yesButton.setButtonText (std::any_of (question->targets.begin(), question->targets.end(),
-                                              [&kit] (auto& t) { return kit.getSample (t.pad) != nullptr; }) ? "Replace" : "Assign");
+        questionLabel.setText (question->text, quietly);
+        yesButton.setButtonText (question->yes);
     }
 
     const auto enable = [] (juce::Component& component, bool enabled)
@@ -699,6 +705,7 @@ void SampleDisplay::refresh()
         button.setToggleState (on, quietly);
         enable (button, hasAudio);
     };
+    enable (clearButton, sample != nullptr);
     showSwitch (loopButton, edit.loop);
     showSwitch (reverseButton, edit.reverse);
     showSwitch (normalizeButton, edit.normalize);
@@ -739,11 +746,12 @@ void SampleDisplay::paint (juce::Graphics& g)
 
 void SampleDisplay::resized()
 {
-    nameLabel.setBounds (12, 10, 300, 28);
-    bpmLabel.setBounds (314, 10, 100, 28);
-    halveButton.setBounds (422, 10, 34, 28);
-    doubleButton.setBounds (462, 10, 34, 28);
-    channelsLabel.setBounds (500, 10, 52, 28);
+    nameLabel.setBounds (12, 10, 212, 28);
+    bpmLabel.setBounds (226, 10, 100, 28);
+    halveButton.setBounds (332, 10, 34, 28);
+    doubleButton.setBounds (370, 10, 34, 28);
+    channelsLabel.setBounds (406, 10, 54, 28);
+    clearButton.setBounds (470, 10, 88, 28);
     loadButton.setBounds (564, 10, 106, 28);
 
     wave.setBounds (12, 46, WaveView::width, WaveView::height);
