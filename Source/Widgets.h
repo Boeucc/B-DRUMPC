@@ -14,7 +14,8 @@ namespace Colours
                        pad        { 0xff3b3e41 }, padSilent  { 0xff62666a }, padShadow { 0xff1d1f21 },
                        padText    { 0xffe3e5e6 }, padButton  { 0xff4d5053 }, mute      { 0xfff0a020 },
                        solo       { 0xff7fd0e8 }, onBright   { 0xff1b1c1d }, knob      { 0xff34373a },
-                       knobEdge   { 0xff9da19f }, curve      { 0xffff6a5e };
+                       knobEdge   { 0xff9da19f }, curve      { 0xffff6a5e }, wave      { 0xffa9c9c3 },
+                       loopZone   { 0xff7fb0ab }, zeroLine   { 0xff4d7375 };
 }
 
 juce::Font uiFont (float height, bool bold = false);
@@ -154,6 +155,7 @@ public:
     {
         juce::String id, note, sampleName, output;
         bool selected = false, silent = false, mute = false, solo = false;
+        bool dropTarget = false;            // a slice is being dragged over the pad
 
         bool operator== (const Content&) const = default;
     };

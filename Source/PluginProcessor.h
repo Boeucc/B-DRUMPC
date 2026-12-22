@@ -39,6 +39,9 @@ public:
     /** Returns an error message for the user, or an empty string. */
     juce::String applyStretch (int pad, TimeStretch::Settings settings);
 
+    /** Returns an error message for the user, or an empty string. */
+    juce::String assignSlices (int sourcePad, const std::vector<Kit::SliceTarget>& targets);
+
     /** Tells the host that the project has unsaved changes. Call it after changing the kit. */
     void kitChanged();
 
@@ -50,6 +53,8 @@ public:
 
     // Kept here so that they survive closing and reopening the editor.
     int selectedPad = 0;
+    int shownBank = 0;                  // differs from the bank of the selected pad after slices went to another bank
+    int firstSlicePad = Kit::padsPerBank;   // where "Assign to pads" starts: B01 at first
     int selectedLfo = 0;
     int editorWidth = 0;
 

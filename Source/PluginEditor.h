@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PadPanel.h"
+#include "SampleDisplay.h"
 
 /** The whole interface, always laid out at 1280 x 1048. The editor scales it to the window. */
 class MainView final : public juce::Component,
@@ -23,20 +24,21 @@ private:
     void selectPad (int pad);
     void edited();
     void chooseSample();
-    void showError (const juce::String& message);
+    void showBank (int bank);
+    int dragSlice (juce::Point<int> screenPosition, bool dropped);
 
-    int bank() const                { return processor.selectedPad / Kit::padsPerBank; }
+    int bank() const                { return processor.shownBank; }
 
     BDrumpcProcessor& processor;
     int shownRestoreCount = 0;
+    int dropPad = -1;                   // the pad under a slice that is being dragged
 
     juce::Label title, channelLabel, masterLabel, masterValue;
     juce::ComboBox channelBox;
     FlatButton s950Button;
     juce::Slider masterSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
 
-    juce::Label lcdName, lcdChannels, lcdMessage;
-    FlatButton loadButton;
+    SampleDisplay display;
 
     juce::Label bankLabel;
     juce::OwnedArray<FlatButton> bankButtons;

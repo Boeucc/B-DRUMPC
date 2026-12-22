@@ -228,9 +228,9 @@ void DrumEngine::hitPads (uint64_t padMask, float velocity, int note)
 
 void DrumEngine::startVoice (int pad, float velocity, int note)
 {
-    auto sample = kit.getSampleToPlay (pad);
+    auto [sample, playback] = kit.getPlayable (pad);
 
-    if (sample == nullptr || sample->audio.getNumSamples() == 0)
+    if (sample == nullptr || playback.length == 0)
         return;
 
     Voice* target = nullptr;
@@ -252,6 +252,7 @@ void DrumEngine::startVoice (int pad, float velocity, int note)
 
     *target = {};
     target->sample = std::move (sample);
+    target->playback = playback;
     target->pad = pad;
     target->note = note;
     target->age = nextAge++;
@@ -289,7 +290,7 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
 {
     const auto& pad = kit.pads[(size_t) voice.pad];
     const auto& audio = voice.sample->audio;
-    const auto length = audio.getNumSamples();
+    const auto& playback = voice.playback;
     const auto numChannels = audio.getNumChannels();
     const auto sourceRate = voice.sample->sampleRate;
     const auto modulation = getModulation (voice.pad, start);
@@ -381,8 +382,9 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
     for (int i = 0; i < numSamples; ++i)
     {
         // The filters may still be ringing when the sample ends, so they get a short fade.
+        // The input filter of the S950 mode gets a little more time.
         if (voice.fadeRemaining < 0
-            && (voice.s950 ? voice.channels[0].s950.isFinished (length) : voice.position >= length))
+            && playback.isFinished (voice.s950 ? voice.channels[0].s950.getPosition() - 65 : (juce::int64) voice.position))
             fadeOut (voice, filterIsOpen && ! cutsLows && ! voice.s950 ? 0.0 : 0.05);
 
         if (voice.fadeRemaining == 0)
@@ -396,21 +398,20 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
         for (int side = 0; side < numChannels; ++side)
         {
             const auto* data = audio.getReadPointer (side);
+            const auto read = [&playback, data] (juce::int64 n) { return playback.read (data, n); };
             auto& channel = voice.channels[(size_t) side];
             float x;
 
             if (voice.s950)
             {
-                x = channel.s950Filter.process (channel.s950.process (data, length, converter, ticks), s950Filter);
+                x = channel.s950Filter.process (channel.s950.process (read, converter, ticks), s950Filter);
             }
             else
             {
-                const auto index = static_cast<int> (juce::jmin (voice.position, (double) length + 4.0));
-                const auto at = [&] (int n) { return juce::isPositiveAndBelow (n, length) ? data[n] : 0.0f; };
-                x = Dsp::cubic (at (index - 1), at (index), at (index + 1), at (index + 2), static_cast<float> (voice.position - index));
-
-                if (voice.position >= length)
-                    x = 0.0f;
+                const auto index = static_cast<juce::int64> (voice.position);
+                x = playback.isFinished (index) ? 0.0f
+                                                : Dsp::cubic (read (index - 1), read (index), read (index + 1), read (index + 2),
+                                                              static_cast<float> (voice.position - (double) index));
 
                 if (filterIsOpen)
                 {

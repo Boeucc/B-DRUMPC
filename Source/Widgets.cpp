@@ -20,6 +20,8 @@ BDrumpcLookAndFeel::BDrumpcLookAndFeel()
 {
     setColour (juce::Label::textColourId, Colours::text);
     setColour (juce::ComboBox::textColourId, Colours::text);
+    setColour (juce::ComboBox::backgroundColourId, Colours::field);
+    setColour (juce::ComboBox::outlineColourId, Colours::border);
     setColour (juce::PopupMenu::backgroundColourId, Colours::field);
     setColour (juce::PopupMenu::textColourId, Colours::text);
     setColour (juce::PopupMenu::highlightedBackgroundColourId, Colours::accent);
@@ -61,12 +63,12 @@ void BDrumpcLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int 
     g.strokePath (pointer, { 3.0f * unit, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
 }
 
-void BDrumpcLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox&)
+void BDrumpcLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box)
 {
     const auto area = juce::Rectangle<int> (width, height).toFloat().reduced (0.5f);
-    g.setColour (Colours::field);
+    g.setColour (box.findColour (juce::ComboBox::backgroundColourId));
     g.fillRoundedRectangle (area, 4.0f);
-    g.setColour (Colours::border);
+    g.setColour (box.findColour (juce::ComboBox::outlineColourId));
     g.drawRoundedRectangle (area, 4.0f, 1.0f);
 
     juce::Path arrow;
@@ -74,7 +76,7 @@ void BDrumpcLookAndFeel::drawComboBox (juce::Graphics& g, int width, int height,
     arrow.startNewSubPath (x, y);
     arrow.lineTo (x + 4.5f, y + 4.5f);
     arrow.lineTo (x + 9.0f, y);
-    g.setColour (Colours::text);
+    g.setColour (box.findColour (juce::ComboBox::textColourId));
     g.strokePath (arrow, juce::PathStrokeType (1.8f));
 }
 
@@ -388,9 +390,9 @@ void PadButton::paint (juce::Graphics& g)
     g.setColour (Colours::padShadow);
     g.fillRoundedRectangle (area.translated (0.0f, 3.0f), 6.0f);
 
-    if (content.selected)
+    if (content.selected || content.dropTarget)
     {
-        g.setColour (Colours::accent);
+        g.setColour (content.dropTarget ? Colours::mute : Colours::accent);
         g.fillRoundedRectangle (area.expanded (3.0f), 8.0f);
     }
 

@@ -29,13 +29,14 @@ private:
     struct Voice
     {
         SampleData::Ptr sample;         // null when the voice is free
+        Playback playback;              // changes in the display are heard from the next hit
         int pad = 0;
         int note = mouse;
         uint64_t age = 0;
         float velocity = 1.0f;          // after the velocity curve
         bool s950 = false;
 
-        double position = 0.0;          // in the sample, outside S950 mode
+        double position = 0.0;          // in the sound, outside S950 mode
         Dsp::Envelope envelope;
         float touchAttack = 0.0f;       // seconds that Drummer Touch adds to the attack
         float cutoffKnob = 1.0f;        // smoothed, with all modulations

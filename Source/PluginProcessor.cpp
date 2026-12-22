@@ -88,6 +88,21 @@ juce::String BDrumpcProcessor::applyStretch (int pad, TimeStretch::Settings sett
     return error;
 }
 
+juce::String BDrumpcProcessor::assignSlices (int sourcePad, const std::vector<Kit::SliceTarget>& targets)
+{
+    const auto error = kit.assignSlices (sourcePad, targets);
+
+    if (error.isEmpty())
+    {
+        for (const auto& target : targets)
+            engine.stopPad (target.pad);
+
+        kitChanged();
+    }
+
+    return error;
+}
+
 void BDrumpcProcessor::kitChanged()
 {
     updateHostDisplay (ChangeDetails{}.withNonParameterStateChanged (true));

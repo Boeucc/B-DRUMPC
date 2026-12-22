@@ -27,6 +27,9 @@ set(BDRUMPC_SOURCES
     Source/PadPanel.cpp
     Source/PluginEditor.cpp
     Source/PluginProcessor.cpp
+    Source/SampleAnalysis.cpp
+    Source/SampleDisplay.cpp
+    Source/SampleEdit.cpp
     Source/TimeStretch.cpp
     Source/Widgets.cpp)
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Dsp.h"
+#include "SampleEdit.h"
 #include "TimeStretch.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -21,6 +22,18 @@ struct SampleData final : public juce::ReferenceCountedObject
     double sampleRate = 44100.0;
 
     double lengthInSeconds() const { return audio.getNumSamples() / sampleRate; }
+
+    /** Lowest and highest value of all channels between two positions. */
+    juce::Range<float> getExtremes (int start, int end) const;
+
+    /** Makes getExtremes fast. Call it once the audio is complete. */
+    void prepareExtremes();
+
+private:
+    static constexpr int blockLength = 128;
+    std::vector<juce::Range<float>> blocks;
+
+    juce::Range<float> measure (int start, int end) const;
 };
 
 namespace Outputs
@@ -170,6 +183,31 @@ public:
     /** The sample as the pad plays it now: the stretched version, if there is one, in S950 mode. */
     SampleData::Ptr getSampleToPlay (int pad) const;
 
+    /** What a new voice needs: the sample to play and how to read it. Safe on the audio thread. */
+    struct Playable
+    {
+        SampleData::Ptr sample;
+        Playback playback;
+    };
+
+    Playable getPlayable (int pad) const;
+
+    /** What to find again in the sample after a change in the display. Finding the cuts drops the ones moved by hand. */
+    enum class Detect { nothing, cuts, tempoAndCuts };
+
+    SampleEdit getEdit (int pad) const;
+    void setEdit (int pad, SampleEdit edit, Detect detect = Detect::nothing);
+
+    struct SliceTarget
+    {
+        int slice, pad;
+    };
+
+    /** Copies slices of a pad to other pads, as new samples that sound as they do now, with the settings of the pad.
+        Note, choke, mute and solo of the other pads stay as they are.
+        Returns an error message for the user, or an empty string. */
+    juce::String assignSlices (int sourcePad, const std::vector<SliceTarget>& targets);
+
     /** Stretches the original sample of the pad. At 100% the original comes back.
         Returns an error message for the user, or an empty string. */
     juce::String applyStretch (int pad, TimeStretch::Settings settings);
@@ -186,7 +224,9 @@ public:
 
 private:
     SampleData::Ptr decode (const juce::String& name, juce::MemoryBlock&& data, juce::String& error);
-    void setSample (int pad, SampleData::Ptr sample, TimeStretch::Settings stretch);
+    void setSample (int pad, SampleData::Ptr sample, TimeStretch::Settings stretch, const SampleEdit& edit);
+    static void detect (SampleEdit& edit, const SampleData& sample, Detect what);
+    size_t getFileBytes (uint64_t ignoredPads) const;
     SampleData::Ptr stretchSample (const SampleData& original, TimeStretch::Settings settings);
     void resetSettings();
 
@@ -202,6 +242,10 @@ private:
     mutable juce::SpinLock sampleLock;
     std::array<SampleData::Ptr, numPads> samples, stretchedSamples;
     std::array<TimeStretch::Settings, numPads> stretches;
+    std::array<Playback, numPads> playbacks, stretchedPlaybacks;
+
+    // Used with the storage lock only.
+    std::array<SampleEdit, numPads> edits;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Kit)
 };

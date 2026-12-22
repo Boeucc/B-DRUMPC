@@ -9,7 +9,7 @@ namespace
 MainView::MainView (BDrumpcProcessor& p)
     : processor (p),
       s950Button ("S950 on all pads", FlatButton::panelStyle(), uiFont (15.0f, true)),
-      loadButton ("Load sample", FlatButton::lcdStyle(), lcdFont (14.0f)),
+      display (p),
       panel (p)
 {
     const auto addLabel = [this] (juce::Label& label, const juce::String& text, const juce::Font& font,
@@ -49,14 +49,17 @@ MainView::MainView (BDrumpcProcessor& p)
     masterSlider.setTitle ("Master");
     masterSlider.onValueChange = [this] { processor.kit.masterDb = (float) masterSlider.getValue(); edited(); };
 
-    addLabel (lcdName, {}, lcdFont (18.0f));
-    addLabel (lcdChannels, {}, lcdFont (14.0f), juce::Justification::centredRight);
-    addLabel (lcdMessage, {}, lcdFont (14.0f));
-    lcdName.setColour (juce::Label::textColourId, Colours::lcdText);
-    lcdChannels.setColour (juce::Label::textColourId, Colours::lcdText);
-    lcdMessage.setColour (juce::Label::textColourId, Colours::lcdError);
-    loadButton.onClick = [this] { chooseSample(); };
-    addAndMakeVisible (loadButton);
+    display.onEdit = [this] { edited(); };
+    display.onLoad = [this] { chooseSample(); };
+    display.onAssigned = [this] (int firstPad)
+    {
+        // The slices may have replaced the sample that is shown.
+        display.reset();
+        panel.reset();
+        showBank (firstPad / Kit::padsPerBank);
+    };
+    display.onDragOverPads = [this] (juce::Point<int> position, bool dropped) { return dragSlice (position, dropped); };
+    addAndMakeVisible (display);
 
     addLabel (bankLabel, "Bank", uiFont (14.0f, true), juce::Justification::centred);
 
@@ -96,7 +99,7 @@ MainView::MainView (BDrumpcProcessor& p)
     }
 
     panel.onEdit = [this] { edited(); };
-    panel.onMessage = [this] (const juce::String& message) { showError (message); };
+    panel.onMessage = [this] (const juce::String& message) { display.showMessage (message); };
     addAndMakeVisible (panel);
 
     setSize (width, height);
@@ -117,7 +120,7 @@ void MainView::timerCallback()
     {
         shownRestoreCount = count;
         panel.reset();
-        lcdMessage.setText ({}, juce::dontSendNotification);
+        display.reset();
         refresh();
     }
 }
@@ -126,21 +129,47 @@ void MainView::selectPad (int pad)
 {
     // Hitting the same pad again keeps the values typed in the panel.
     if (std::exchange (processor.selectedPad, pad) != pad)
+    {
         panel.reset();
+        display.reset();
+    }
 
-    lcdMessage.setText ({}, juce::dontSendNotification);
+    display.showMessage ({});
+    showBank (pad / Kit::padsPerBank);
+}
+
+void MainView::showBank (int bankToShow)
+{
+    processor.shownBank = bankToShow;
     refresh();
+}
+
+int MainView::dragSlice (juce::Point<int> screenPosition, bool dropped)
+{
+    const auto isOver = [screenPosition] (const juce::Component& component)
+    {
+        return component.getLocalBounds().contains (component.getLocalPoint (nullptr, screenPosition));
+    };
+
+    for (int i = 0; i < Kit::numBanks; ++i)
+        if (isOver (*bankButtons[i]))
+            processor.shownBank = i;
+
+    auto pad = -1;
+
+    for (int i = 0; i < Kit::padsPerBank; ++i)
+        if (isOver (*padButtons[i]))
+            pad = bank() * Kit::padsPerBank + i;
+
+    dropPad = dropped ? -1 : pad;
+    refresh();
+    return pad;
 }
 
 void MainView::edited()
 {
     refresh();
     processor.kitChanged();
-}
-
-void MainView::showError (const juce::String& message)
-{
-    lcdMessage.setText (message, juce::dontSendNotification);
 }
 
 void MainView::chooseSample()
@@ -165,8 +194,9 @@ void MainView::chooseSample()
                               lastFolder = file.getParentDirectory();
                               const auto error = processor.loadSample (pad, file);
                               panel.reset();
+                              display.reset();
                               refresh();
-                              showError (error);
+                              display.showMessage (error);
                           });
 }
 
@@ -204,15 +234,11 @@ void MainView::refresh()
         content.silent = pad.mute || (anySolo && ! pad.solo);
         content.mute = pad.mute;
         content.solo = pad.solo;
+        content.dropTarget = index == dropPad;
         padButtons[i]->setContent (content);
     }
 
-    lcdName.setText (Kit::padName (processor.selectedPad) + " " + sampleName (processor.selectedPad), quietly);
-
-    const auto sample = kit.getSample (processor.selectedPad);
-    const auto channels = sample != nullptr ? sample->audio.getNumChannels() : 0;
-    lcdChannels.setText (channels == 0 ? "" : channels == 1 ? "Mono" : "Stereo", quietly);
-
+    display.refresh();
     panel.refresh();
 }
 
@@ -238,10 +264,7 @@ void MainView::resized()
     masterSlider.setBounds (1046, 20, 140, 36);
     masterValue.setBounds (1192, 20, 64, 36);
 
-    lcdName.setBounds (50, 96, 420, 28);
-    lcdChannels.setBounds (480, 96, 110, 28);
-    loadButton.setBounds (602, 96, 106, 28);
-    lcdMessage.setBounds (50, 130, 640, 24);
+    display.setTopLeftPosition (lcdArea.getPosition());
 
     bankLabel.setBounds (24, 432, 70, 17);
 

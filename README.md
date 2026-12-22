@@ -2,7 +2,7 @@
 
 Drum sampler in the style of the Akai MPC, as a VST3 plug-in for Intel Macs (macOS 13.5 or later).
 
-## What works now (steps 1 and 2 of 5)
+## What works now (steps 1 to 3 of 5)
 
 - 16 pads in 4 banks: 64 sounds, mono or stereo, that can all play at once
 - Hitting a pad that is still playing starts its sample again from the beginning
@@ -14,6 +14,8 @@ Drum sampler in the style of the Akai MPC, as a VST3 plug-in for Intel Macs (mac
 - 4 LFOs for each pad, in sync with the DAW or free, each assigned to one command
 - Velocity curve, on the volume and optionally on the filter; Drummer Touch
 - S950 mode, on single pads or on all of them, with time stretch
+- Display of the sample: waveform with zoom, start and end, loop (forward, or alternating in S950 mode), reverse, normalize, fade in and out
+- BPM of a trimmed loop, slices on the hits or on a grid from 1/4 to 1/32, cuts that can be moved and deleted, slices copied to other pads
 
 ## Build
 
@@ -32,9 +34,11 @@ ctest --test-dir build -C Release
 - `Source/Kit`: pads, settings, samples, saving and restoring
 - `Source/DrumEngine`: voices, modulation, mixing and outputs
 - `Source/Dsp`: filters, envelope, velocity curve, LFO shapes and the S950 converter
+- `Source/SampleEdit`: start, end, loop, fades and cuts of a sample, and how a voice reads it
+- `Source/SampleAnalysis`: finds the hits and the tempo
 - `Source/TimeStretch`: the cyclic time stretch of the S950 mode
 - `Source/PluginProcessor`: the plug-in as the DAW sees it
-- `Source/PluginEditor`, `Source/PadPanel`, `Source/Widgets`: the interface
+- `Source/PluginEditor`, `Source/SampleDisplay`, `Source/PadPanel`, `Source/Widgets`: the interface
 - `Tests`: automatic tests
 
 The plug-in uses [JUCE](https://github.com/juce-framework/JUCE), which has its own licence terms.

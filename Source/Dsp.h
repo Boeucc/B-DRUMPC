@@ -265,14 +265,15 @@ namespace Dsp
             }
         };
 
-        /** ticks is the number of converter ticks in one output sample. */
-        float process (const float* data, int length, const Coefficients& c, double ticks)
+        /** read (n) returns sample n of the sound. ticks is the number of converter ticks in one output sample. */
+        template <typename Read>
+        float process (Read&& read, const Coefficients& c, double ticks)
         {
             if (! started)
             {
                 started = true;
                 fraction = 1.0;
-                nextTick (data, length, c, 0.0);
+                nextTick (read, c, 0.0);
             }
 
             // The average of the held values over the output sample, which tames aliasing.
@@ -283,7 +284,7 @@ namespace Dsp
                 sum += held * (1.0 - phase);
                 remaining -= 1.0 - phase;
                 phase = 0.0;
-                nextTick (data, length, c, c.sourceStep);
+                nextTick (read, c, c.sourceStep);
             }
 
             sum += held * remaining;
@@ -291,16 +292,16 @@ namespace Dsp
             return static_cast<float> (sum / ticks);
         }
 
-        /** Leaves the input filter a little time to ring out. */
-        bool isFinished (int length) const      { return index > length + 64; }
+        /** How many samples of the sound have been read. */
+        int64_t getPosition() const     { return index; }
 
     private:
-        void nextTick (const float* data, int length, const Coefficients& c, double step)
+        template <typename Read>
+        void nextTick (Read&& read, const Coefficients& c, double step)
         {
             for (fraction += step; fraction >= 1.0; fraction -= 1.0)
             {
-                const auto x = index < length ? data[index] : 0.0f;
-                ++index;
+                const auto x = read (index++);
                 history = { history[1], history[2], history[3], c.filterInput ? filter.process (x, c.input) : x };
             }
 
@@ -309,7 +310,7 @@ namespace Dsp
         }
 
         bool started = false;
-        int index = 0;
+        int64_t index = 0;
         double fraction = 0.0, phase = 0.0;
         float held = 0.0f;
         std::array<float, 4> history {};

@@ -1,5 +1,6 @@
 #include "PluginEditor.h"
 
+#include <functional>
 #include <iostream>
 
 /** Checks the whole plug-in from the outside: MIDI and files in, audio and saved state out. */
@@ -123,6 +124,525 @@ public:
                                                                           .withBitsPerSample (24));
         writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples());
         return file;
+    }
+
+    /** Two bars of kick, snare and hi-hat in 4/4. Bar 2 is a little quieter than bar 1. */
+    juce::File makeBreak (const juce::String& fileName, double bpm)
+    {
+        const auto step = 60.0 / bpm / 4.0 * rate;
+        juce::AudioBuffer<float> audio (1, juce::roundToInt (step * 32.0));
+        audio.clear();
+        juce::Random random (7);
+
+        for (int i = 0; i < 32; ++i)
+        {
+            const auto start = juce::roundToInt (i * step);
+            const auto bar = i < 16 ? 1.0f : 0.9f;
+            const auto isKick = i % 16 == 0 || i % 16 == 7 || i % 16 == 10, isSnare = i % 8 == 4, isHat = i % 2 == 0;
+
+            for (int j = 0; j < 9600 && start + j < audio.getNumSamples(); ++j)
+            {
+                const auto t = (float) j / (float) rate;
+                const auto noise = random.nextFloat() * 2.0f - 1.0f;
+                auto x = 0.0f;
+
+                if (isKick)
+                    x += 0.7f * std::sin (juce::MathConstants<float>::twoPi * 55.0f * t) * std::exp (-t * 16.0f);
+
+                if (isSnare)
+                    x += 0.5f * noise * std::exp (-t * 25.0f);
+
+                if (isHat)
+                    x += 0.03f * noise * std::exp (-t * 70.0f);
+
+                audio.addSample (0, start + j, x * bar);
+            }
+        }
+
+        return writeWav (fileName, audio, rate);
+    }
+
+    /** Changes the edit of pad A01. */
+    static void edit (Rig& rig, const std::function<void (SampleEdit&)>& change, Kit::Detect detect = Kit::Detect::nothing)
+    {
+        auto e = rig.plugin.kit.getEdit (0);
+        change (e);
+        rig.plugin.kit.setEdit (0, e, detect);
+    }
+
+    template <typename Type>
+    static Type* findChild (juce::Component& parent)
+    {
+        for (auto* child : parent.getChildren())
+            if (auto* found = dynamic_cast<Type*> (child) != nullptr ? dynamic_cast<Type*> (child) : findChild<Type> (*child))
+                return found;
+
+        return nullptr;
+    }
+
+    static juce::Button* findButton (juce::Component& parent, const juce::String& text)
+    {
+        for (auto* child : parent.getChildren())
+        {
+            if (auto* button = dynamic_cast<juce::Button*> (child); button != nullptr && button->getButtonText() == text && button->isVisible())
+                return button;
+
+            if (auto* button = findButton (*child, text))
+                return button;
+        }
+
+        return nullptr;
+    }
+
+    /** Presses the mouse at a point of the waveform, moves it to a point of any component and releases it. */
+    static void drag (WaveView& wave, juce::Point<float> from, const juce::Component& target, juce::Point<float> to)
+    {
+        const auto end = wave.getLocalPoint (&target, to);
+        const auto event = [&] (juce::Point<float> p, bool moved)
+        {
+            return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), p, juce::ModifierKeys::leftButtonModifier,
+                                     0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &wave, &wave, {}, from, {}, 1, moved);
+        };
+        wave.mouseDown (event (from, false));
+        wave.mouseDrag (event (end, true));
+        wave.mouseUp (event (end, true));
+    }
+
+    void testDisplay()
+    {
+        const auto mono = makeWav ("Mono", { 0.5f }, 48000);
+
+        // The value of each sample is its position divided by 10000.
+        juce::AudioBuffer<float> ramp (1, 5000);
+
+        for (int i = 0; i < ramp.getNumSamples(); ++i)
+            ramp.setSample (0, i, (float) i / 10000.0f);
+
+        const auto rampFile = writeWav ("Ramp", ramp, rate);
+        const auto breakFile = makeBreak ("Break", 96.0);
+        const auto expectAt = [this] (const std::vector<float>& x, size_t i, float expected) { expectWithinAbsoluteError (x[i], expected, 2.0e-5f); };
+
+        beginTest ("Start, end and reverse");
+        {
+            Rig rig;
+            rig.plugin.loadSample (0, rampFile);
+            edit (rig, [] (auto& e) { e.moveStart (1000); e.moveEnd (3000); });
+            auto x = play (rig, 5);
+            expectAt (x, 0, 0.1f);
+            expectAt (x, 1999, 0.2999f);
+            expectAt (x, 2000, 0.0f);
+
+            edit (rig, [] (auto& e) { e.reverse = true; });
+            x = play (rig, 5);
+            expectAt (x, 0, 0.2999f);
+            expectAt (x, 1999, 0.1f);
+            expectAt (x, 2000, 0.0f);
+            expect (rig.plugin.getTailLengthSeconds() < 0.05);
+        }
+
+        beginTest ("Normalize and fades");
+        {
+            Rig rig;
+            rig.plugin.loadSample (0, rampFile);
+            edit (rig, [] (auto& e) { e.moveStart (1001); e.moveEnd (2001); e.normalize = true; });
+            expectAt (play (rig, 3), 999, 1.0f);
+
+            rig.plugin.loadSample (0, mono);
+            edit (rig, [] (auto& e) { e.moveEnd (2000); e.setFadeIn (true); e.setFadeOut (true); });
+            expectEquals (rig.plugin.kit.getEdit (0).fadeInLength, 200);
+
+            for (const auto reverse : { false, true })
+            {
+                edit (rig, [reverse] (auto& e) { e.reverse = reverse; });
+                const auto x = play (rig, 5);
+                expectAt (x, 0, 0.0f);
+                expectAt (x, 100, 0.25f);
+                expectAt (x, 1000, 0.5f);
+                expectAt (x, 1899, 0.25f);
+                expectAt (x, 1999, 0.0f);
+            }
+        }
+
+        beginTest ("The loop repeats while the note is held, and alternates in S950 mode");
+        {
+            Rig rig;
+            rig.plugin.loadSample (0, rampFile);
+            edit (rig, [] (auto& e) { e.moveStart (500); e.loop = true; e.moveLoopStart (1000); e.moveLoopEnd (2000); });
+            auto x = play (rig, 200);
+            expectAt (x, 1499, 0.1999f);
+            expectAt (x, 1500, 0.1f);
+            expectAt (x, 100500, 0.1f);
+
+            // The note ends, and the loop goes on during the release.
+            rig.plugin.kit.pads[0].release = 0.1f;
+            expectWithinAbsoluteError (rig.plugin.getTailLengthSeconds(), 0.1, 1.0e-6);
+            rig.process ({ { noteOff (36), 0 } });
+            expect (rig.total() > 0.05f);
+
+            for (int i = 0; i < 12; ++i)
+                rig.process();
+
+            expectEquals (rig.plugin.engine.getNumPlayingVoices(), 0);
+            near (rig.total(), 0.0f);
+
+            // Forwards and backwards: the value goes up and down without jumps.
+            rig.plugin.kit.pads[0].s950 = true;
+            rig.plugin.kit.pads[0].bandwidth = 19200.0f;
+            x = play (rig, 60);
+            auto highest = 0.0f, lowest = 1.0f, jump = 0.0f;
+
+            for (size_t i = 2500; i < x.size(); ++i)
+            {
+                highest = juce::jmax (highest, x[i]);
+                lowest = juce::jmin (lowest, x[i]);
+                jump = juce::jmax (jump, std::abs (x[i] - x[i - 1]));
+            }
+
+            expectWithinAbsoluteError (highest, 0.2f, 0.003f);
+            expectWithinAbsoluteError (lowest, 0.1f, 0.003f);
+            expectLessThan (jump, 0.002f);
+
+            // In reverse the loop is the same part of the sample.
+            rig.plugin.kit.pads[0].s950 = false;
+            edit (rig, [] (auto& e) { e.reverse = true; });
+            x = play (rig, 20);
+            expectAt (x, 3999, 0.1f);
+            expectAt (x, 4000, 0.1999f);
+        }
+
+        beginTest ("Points stay inside their limits");
+        {
+            auto e = SampleEdit::whole (1000);
+            e.moveStart (200);
+            expectEquals (e.loopStart, 200);
+            e.moveEnd (100);
+            expectEquals (e.end, 200 + SampleEdit::minLength);
+            expectEquals (e.loopEnd, e.end);
+            e.moveEnd (5000);
+            expectEquals (e.end, 1000);
+            e.moveLoopStart (400);
+            e.moveLoopEnd (600);
+            e.moveStart (300);
+            expect (e.loopStart == 400 && e.loopEnd == 600);
+            e.moveStart (590);
+            expect (e.loopStart == 590 && e.loopEnd == 590 + SampleEdit::minLength);
+
+            juce::Random random (3);
+
+            for (int i = 0; i < 2000; ++i)
+            {
+                SampleEdit wild;
+                wild.length = random.nextInt (200);
+
+                for (auto* value : { &wild.start, &wild.end, &wild.loopStart, &wild.loopEnd, &wild.fadeInLength, &wild.fadeOutLength })
+                    *value = random.nextInt ({ -300, 300 });
+
+                wild.loop = wild.fadeIn = wild.fadeOut = true;
+                wild.reverse = random.nextBool();
+                wild.cuts = { random.nextInt (200), -5, random.nextInt (200) };
+                wild.sanitise();
+
+                for (const auto playedLength : { wild.length, wild.length * 3, wild.length / 50 })
+                {
+                    auto p = Playback::make (wild, playedLength);
+                    p.alternate = random.nextBool();
+                    std::vector<float> data ((size_t) playedLength + 1, 0.5f);
+
+                    for (int n = -3; n < 500; ++n)
+                        if (const auto value = p.read (data.data(), n); ! std::isfinite (value) || std::abs (value) > 0.5f)
+                            expect (false, "Bad value");
+
+                    expect (p.start >= 0 && p.length >= 0 && p.start + p.length <= playedLength);
+                }
+
+                auto total = 0;
+
+                for (int s = 0; s < wild.getNumSlices(); ++s)
+                    total += wild.getSlice (s).getLength();
+
+                expectEquals (total, wild.end - wild.start);
+            }
+        }
+
+        beginTest ("BPM and slices");
+        {
+            for (const auto bpm : { 80.0, 96.0, 120.0 })
+            {
+                Rig rig;
+                rig.plugin.loadSample (0, makeBreak ("Tempo " + juce::String (bpm), bpm));
+                expectWithinAbsoluteError (rig.plugin.kit.getEdit (0).bpm, bpm, 0.05);
+            }
+
+            Rig rig;
+            auto& kit = rig.plugin.kit;
+            rig.plugin.loadSample (0, mono);
+            expectEquals (kit.getEdit (0).bpm, 0.0);
+            expectEquals (kit.getEdit (0).getNumSlices(), 1);
+            rig.plugin.loadSample (0, breakFile);
+            const auto step = kit.getEdit (0).length / 32.0;
+
+            for (const auto& [mode, factor, expected] : std::initializer_list<std::tuple<int, float, int>> { { 1, 1.0f, 8 }, { 2, 1.0f, 16 }, { 3, 1.0f, 32 }, { 4, 1.0f, 64 },
+                { 1, 2.0f, 16 }, { 3, 0.5f, 16 }, { 4, 2.0f, 64 } })
+            {
+                edit (rig, [m = mode, f = factor] (auto& e) { e.slice = true; e.sliceMode = m; e.bpmFactor = f; }, Kit::Detect::cuts);
+                expectEquals (kit.getEdit (0).getNumSlices(), expected);
+            }
+
+            edit (rig, [] (auto& e) { e.sliceMode = SampleEdit::sixteenth; e.bpmFactor = 1.0f; }, Kit::Detect::cuts);
+            expectWithinAbsoluteError ((double) kit.getEdit (0).cuts[4], step * 5.0, 2.0);
+
+            // Hits are on steps 0, 2, 4, 6, 7, 8, 10, 12 and 14 of each bar. Hi-hats need a higher sensitivity.
+            const auto countHits = [&] (int sensitivity)
+            {
+                edit (rig, [sensitivity] (auto& e) { e.sliceMode = SampleEdit::transients; e.sensitivity = sensitivity; }, Kit::Detect::cuts);
+
+                for (const auto cut : kit.getEdit (0).cuts)
+                    expectWithinAbsoluteError (std::remainder (cut, step), 0.0, rate * 0.003);
+
+                return kit.getEdit (0).getNumSlices();
+            };
+            expectEquals (countHits (100), 18);
+            expectEquals (countHits (60), 10);
+            expect (countHits (0) <= 2);
+
+            // The tempo follows the trimmed part: half of the loop is one bar.
+            countHits (60);
+            edit (rig, [] (auto& e) { e.moveEnd (e.length / 2); }, Kit::Detect::tempoAndCuts);
+            expectWithinAbsoluteError (kit.getEdit (0).bpm, 96.0, 0.05);
+            expectEquals (kit.getEdit (0).getNumSlices(), 5);
+
+            // A cut stays between its neighbours.
+            edit (rig, [] (auto& e) { e.moveCut (1, 0, 240); });
+            auto e = kit.getEdit (0);
+            expectEquals (e.cuts[1], e.cuts[0] + 240);
+        }
+
+        beginTest ("The project keeps the edit");
+        {
+            Rig rig;
+            rig.plugin.loadSample (0, breakFile);
+            edit (rig, [] (auto& e)
+            {
+                e.moveStart (100);
+                e.moveEnd (200000);
+                e.moveLoopStart (5000);
+                e.moveLoopEnd (90000);
+                e.loop = e.reverse = e.normalize = e.slice = true;
+                e.setFadeIn (true);
+                e.setFadeOut (true);
+                e.fadeOutLength = 777;
+                e.bpmFactor = 2.0f;
+                e.sensitivity = 85;
+            }, Kit::Detect::tempoAndCuts);
+            edit (rig, [] (auto& e) { e.cuts[0] += 1234; e.cuts.pop_back(); });
+
+            juce::MemoryBlock state;
+            rig.plugin.getStateInformation (state);
+            Rig second;
+            second.plugin.setStateInformation (state.getData(), (int) state.getSize());
+            expect (second.plugin.kit.getEdit (0) == rig.plugin.kit.getEdit (0));
+            expect (play (rig, 50) == play (second, 50));
+
+            // A project saved by an earlier version has no edits.
+            auto tree = rig.plugin.kit.toValueTree();
+            tree.getChild (0).removeAllChildren (nullptr);
+            second.plugin.kit.fromValueTree (tree);
+            const auto e = second.plugin.kit.getEdit (0);
+            expect (e.start == 0 && e.end == e.length && ! e.loop && e.length > 0);
+            expectWithinAbsoluteError (e.bpm, 96.0, 0.05);
+        }
+
+        beginTest ("Slices on pads sound like the loop, with its settings");
+        {
+            for (int variant = 0; variant < 3; ++variant)
+            {
+                Rig rig;
+                auto& kit = rig.plugin.kit;
+                rig.plugin.loadSample (0, breakFile);
+                kit.pads[0].s950 = variant == 2;
+                edit (rig, [variant] (auto& e)
+                {
+                    e.moveStart (96);
+                    e.slice = true;
+                    e.reverse = variant == 1;
+                    e.normalize = true;
+                    e.setFadeOut (true);
+                }, Kit::Detect::cuts);
+
+                if (variant == 2)
+                    expect (rig.plugin.applyStretch (0, { 150, 1000, true }).isEmpty());
+
+                kit.pads[0].cutoff = 5000.0f;
+                kit.pads[0].output = 3;
+                kit.pads[0].lfos[2].target = Lfo::fine;
+                kit.pads[20].note = 99;
+                kit.pads[20].solo = true;
+                kit.pads[20].chokedBy = 1;
+
+                const auto numSlices = kit.getEdit (0).getNumSlices();
+                expect (numSlices > 5);
+                std::vector<Kit::SliceTarget> targets;
+
+                for (int i = 0; i < numSlices; ++i)
+                    targets.push_back ({ i, 20 + i });
+
+                expect (rig.plugin.assignSlices (0, targets).isEmpty());
+
+                // Put together again, the slices are the loop, sample by sample.
+                const auto [sample, playback] = kit.getPlayable (0);
+                auto position = 0;
+                auto difference = 0.0f;
+
+                for (int i = 0; i < numSlices; ++i)
+                {
+                    const auto slice = kit.getSample (20 + i);
+
+                    for (int j = 0; j < slice->audio.getNumSamples(); ++j)
+                        difference = juce::jmax (difference, std::abs (slice->audio.getSample (0, j) - playback.readOnce (sample->audio.getReadPointer (0), position++)));
+                }
+
+                expectEquals (position, playback.length);
+                expectEquals (difference, 0.0f);
+                expectEquals (kit.getSample (20)->name, juce::String ("Break s01"));
+                expect (juce::exactlyEqual (kit.pads[25].cutoff.load(), 5000.0f) && kit.pads[25].output == 3 && kit.pads[25].lfos[2].target == Lfo::fine);
+                expect (kit.pads[25].s950 == (variant == 2));
+                expect (kit.pads[20].note == 99 && kit.pads[20].solo && kit.pads[20].chokedBy == 1 && kit.pads[21].note == Kit::defaultNote (21));
+                expect (! kit.getEdit (20).reverse && ! kit.getEdit (20).normalize);
+
+                // The new samples are saved like any other.
+                juce::MemoryBlock state;
+                rig.plugin.getStateInformation (state);
+                Rig second;
+                second.plugin.setStateInformation (state.getData(), (int) state.getSize());
+                const auto before = kit.getSample (22), after = second.plugin.kit.getSample (22);
+                expectEquals (after->audio.getNumSamples(), before->audio.getNumSamples());
+                expectEquals (after->audio.getSample (0, 500), before->audio.getSample (0, 500));
+            }
+
+            // The loop may be on one of the pads that receive the slices.
+            Rig rig;
+            rig.plugin.loadSample (1, breakFile);
+            const auto length = rig.plugin.kit.getSample (1)->audio.getNumSamples();
+            const auto cut = rig.plugin.kit.getEdit (1).cuts[0];
+            expect (rig.plugin.assignSlices (1, { { 0, 1 }, { 1, 2 } }).isEmpty());
+            expectEquals (rig.plugin.kit.getSample (1)->audio.getNumSamples(), cut);
+            expectLessThan (rig.plugin.kit.getSample (2)->audio.getNumSamples(), length);
+            expect (rig.plugin.assignSlices (9, { { 0, 1 } }).isNotEmpty());
+        }
+
+        beginTest ("Mouse on the display");
+        {
+            BDrumpcProcessor plugin;
+            plugin.loadSample (0, breakFile);
+            plugin.loadSample (18, mono);
+            std::unique_ptr<juce::AudioProcessorEditor> editor (plugin.createEditor());
+            editor->setSize (1280, 1048);
+            auto& wave = *findChild<WaveView> (*editor);
+            const auto total = plugin.kit.getEdit (0).length;
+            const auto click = [&] (const char* text)
+            {
+                auto* button = findButton (*editor, text);
+                expect (button != nullptr && button->isEnabled(), text);
+
+                if (button != nullptr)
+                    button->onClick();
+            };
+            const auto x = [total] (double position) { return (float) (20.0 + position / total * 618.0); };
+
+            drag (wave, { x (0), 6.0f }, wave, { x (total / 4), 6.0f });
+            expectWithinAbsoluteError (plugin.kit.getEdit (0).start, total / 4, 2);
+            drag (wave, { x (total), 60.0f }, wave, { x (total * 3 / 4), 6.0f });
+            expectWithinAbsoluteError (plugin.kit.getEdit (0).end, total * 3 / 4, 2);
+            expectWithinAbsoluteError (plugin.kit.getEdit (0).bpm, 96.0, 0.2);
+
+            // In reverse the waveform is mirrored, and the start is still on the left.
+            click ("Reverse");
+            drag (wave, { x (total / 4), 6.0f }, wave, { x (0), 6.0f });
+            expectEquals (plugin.kit.getEdit (0).end, total);
+            click ("Reverse");
+            drag (wave, { x (total / 4), 6.0f }, wave, { x (0), 6.0f });
+
+            // At the same place the loop is taken in the middle and the start at the top.
+            click ("Loop");
+            drag (wave, { x (0), 65.0f }, wave, { x (total / 2), 65.0f });
+            expectWithinAbsoluteError (plugin.kit.getEdit (0).loopStart, total / 2, 2);
+            expectEquals (plugin.kit.getEdit (0).start, 0);
+
+            click ("Fade in");
+            drag (wave, { x (total / 10), 5.0f }, wave, { x (total / 5), 5.0f });
+            expectWithinAbsoluteError (plugin.kit.getEdit (0).fadeInLength, total / 5, 3);
+
+            click ("Slice");
+            click ("1/4");
+            expectEquals (plugin.kit.getEdit (0).getNumSlices(), 8);
+            const auto cut = plugin.kit.getEdit (0).cuts[2];
+            drag (wave, { x (cut), 125.0f }, wave, { x (cut + 4000), 125.0f });
+            expectWithinAbsoluteError (plugin.kit.getEdit (0).cuts[2], cut + 4000, 250);
+            click ("Delete");
+            expectEquals (plugin.kit.getEdit (0).getNumSlices(), 7);
+
+            // A slice goes to an empty pad at once, and to a full one only after a question.
+            const auto padOf = [&] (int index) -> juce::Component&
+            {
+                auto* view = findChild<MainView> (*editor);
+                auto count = 0;
+
+                for (auto* child : view->getChildren())
+                    if (dynamic_cast<PadButton*> (child) != nullptr && count++ == index)
+                        return *child;
+
+                jassertfalse;
+                return *view;
+            };
+            const juce::Point<float> inWave { x (total / 16), 65.0f }, inPad { 40.0f, 40.0f };
+            drag (wave, inWave, padOf (5), inPad);
+            expect (plugin.kit.getSample (5) != nullptr && plugin.selectedPad == 0);
+            expectEquals (plugin.kit.getSample (5)->name, juce::String ("Break s01"));
+
+            click ("B");
+            expectEquals (plugin.selectedPad, 16);
+            click ("A");
+            plugin.loadSample (5, mono);
+            drag (wave, inWave, padOf (5), inPad);
+            expectEquals (plugin.kit.getSample (5)->name, juce::String ("Mono"));
+            saveScreenshot (*editor, "question");
+            click ("Cancel");
+            expectEquals (plugin.kit.getSample (5)->name, juce::String ("Mono"));
+
+            // From B01, over the full pad B03.
+            click ("Assign to pads");
+            expectEquals (plugin.kit.getSample (18)->name, juce::String ("Mono"));
+            click ("Replace");
+            expectEquals (plugin.kit.getSample (18)->name, juce::String ("Break s03"));
+            expect (plugin.kit.getSample (22) != nullptr && plugin.kit.getSample (23) == nullptr);
+            expect (plugin.shownBank == 1 && plugin.selectedPad == 0);
+            saveScreenshot (*editor, "slices");
+
+            plugin.firstSlicePad = 60;
+            click ("Assign to pads");
+            click ("Assign");
+            expect (plugin.kit.getSample (63) != nullptr);
+
+            // Outside the pads nothing happens.
+            drag (wave, inWave, wave, { 300.0f, 65.0f });
+            click ("+");
+            click ("+");
+            saveScreenshot (*editor, "zoom");
+        }
+    }
+
+    /** Set BDRUMPC_SCREENSHOT to a PNG path to look at the interface. */
+    static void saveScreenshot (juce::Component& editor, const juce::String& name)
+    {
+        const auto path = juce::SystemStats::getEnvironmentVariable ("BDRUMPC_SCREENSHOT", {});
+
+        if (path.isEmpty())
+            return;
+
+        const auto target = juce::File (path).getSiblingFile (juce::File (path).getFileNameWithoutExtension() + "-" + name + ".png");
+        target.deleteFile();
+        juce::FileOutputStream stream (target);
+        juce::PNGImageFormat().writeImageToStream (editor.createComponentSnapshot (editor.getLocalBounds()), stream);
     }
 
     struct TemporaryFolder
@@ -884,6 +1404,8 @@ public:
             expect (kit.getSample (63) != nullptr);
         }
 
+        testDisplay();
+
         beginTest ("Editor");
         {
             BDrumpcProcessor plugin;
@@ -904,16 +1426,7 @@ public:
             expect (editor != nullptr);
             editor->setSize (1280, 1048);
 
-            // Set BDRUMPC_SCREENSHOT to a PNG path to look at the interface.
-            const auto path = juce::SystemStats::getEnvironmentVariable ("BDRUMPC_SCREENSHOT", {});
-
-            if (path.isNotEmpty())
-            {
-                const juce::File target (path);
-                target.deleteFile();
-                juce::FileOutputStream stream (target);
-                juce::PNGImageFormat().writeImageToStream (editor->createComponentSnapshot (editor->getLocalBounds()), stream);
-            }
+            saveScreenshot (*editor, "pad");
         }
     }
 };
