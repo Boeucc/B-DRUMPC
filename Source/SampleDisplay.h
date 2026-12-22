@@ -70,7 +70,7 @@ public:
 
     std::function<void()> onEdit;                       // the sample is heard differently
     std::function<void()> onLoad;                       // "Load sample" was pressed
-    std::function<void()> onClear;                      // the user confirmed "Clear pad"
+    std::function<void (juce::Component&)> onClear;     // "Clear pad" was pressed: opens a menu at the button
     std::function<void (int firstPad)> onAssigned;      // slices were copied to pads
 
     /** A slice is being dragged outside the waveform. Returns the pad under the mouse, or -1. */

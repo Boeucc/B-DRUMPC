@@ -4,6 +4,14 @@ namespace
 {
     const juce::Rectangle<int> lcdArea { 38, 86, 682, 316 }, lcdBezel { 24, 72, 710, 344 },
                                padTray { 108, 432, 626, 592 };
+
+    const juce::String presetExtension (".bdrumpc");
+
+    juce::File presetFolder()
+    {
+        const auto library = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);     // ~/Library
+        return library.getChildFile ("Audio/Presets/Boeucc/B-DRUMPC");
+    }
 }
 
 MainView::MainView (BDrumpcProcessor& p)
@@ -55,13 +63,7 @@ MainView::MainView (BDrumpcProcessor& p)
 
     display.onEdit = [this] { edited(); };
     display.onLoad = [this] { chooseSample(); };
-    display.onClear = [this]
-    {
-        processor.clearPad (processor.selectedPad);
-        panel.reset();
-        display.reset();
-        refresh();
-    };
+    display.onClear = [this] (juce::Component& button) { showClearMenu (button); };
     display.onAssigned = [this] (int firstPad)
     {
         // The slices may have replaced the sample that is shown.
@@ -218,7 +220,90 @@ void MainView::showPresetMenu()
     {
         display.ask ("Init empties all the pads and resets every setting. Continue?", "Init", [this] { processor.init(); timerCallback(); });
     });
+    menu.addSeparator();
+    menu.addItem ("Save preset...", [this] { choosePresetToSave(); });
+    menu.addItem ("Load preset...", [this] { choosePresetToLoad(); });
+
+    auto files = presetFolder().findChildFiles (juce::File::findFiles, false, "*" + presetExtension);
+
+    if (! files.isEmpty())
+    {
+        files.sort();
+        menu.addSeparator();
+
+        for (const auto& file : files)
+            menu.addItem (file.getFileNameWithoutExtension(), [this, file] { loadPreset (file); });
+    }
+
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (presetButton).withDeletionCheck (*this));
+}
+
+void MainView::choosePresetToSave()
+{
+    presetFolder().createDirectory();
+    chooser = std::make_unique<juce::FileChooser> ("Save preset", presetFolder().getChildFile ("My kit" + presetExtension), "*" + presetExtension);
+
+    chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                              | juce::FileBrowserComponent::warnAboutOverwriting,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto chosen = fc.getResult();
+
+                              if (chosen == juce::File())
+                                  return;
+
+                              const auto hasExtension = chosen.hasFileExtension (presetExtension);
+                              const auto file = hasExtension ? chosen : chosen.getSiblingFile (chosen.getFileName() + presetExtension);
+                              const auto save = [this, file] { display.showMessage (processor.savePreset (file)); };
+
+                              // The dialog has only asked about the name without the extension.
+                              if (! hasExtension && file.existsAsFile())
+                                  display.ask ("The preset " + file.getFileNameWithoutExtension() + " already exists. Replace it?", "Replace", save);
+                              else
+                                  save();
+                          });
+}
+
+void MainView::choosePresetToLoad()
+{
+    chooser = std::make_unique<juce::FileChooser> ("Load preset", presetFolder(), "*" + presetExtension);
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              if (const auto file = fc.getResult(); file != juce::File())
+                                  loadPreset (file);
+                          });
+}
+
+void MainView::loadPreset (const juce::File& file)
+{
+    display.ask ("Load preset " + file.getFileNameWithoutExtension() + "? It replaces all the pads and every setting.", "Load", [this, file]
+    {
+        const auto error = processor.loadPreset (file);
+        timerCallback();
+        display.showMessage (error);
+    });
+}
+
+void MainView::showClearMenu (juce::Component& button)
+{
+    const auto pad = processor.selectedPad;
+
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("Pad " + Kit::padName (pad));
+    menu.addItem ("Initialize pad", [this, pad]
+    {
+        display.ask ("Initialize pad " + Kit::padName (pad) + "? This removes its sample and resets all its settings.", "Initialize", [this, pad]
+        {
+            processor.initPad (pad);
+            panel.reset();
+            display.reset();
+            refresh();
+        });
+    });
+    menu.addItem ("Replace sample, keep settings...", [this] { chooseSample(); });
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (*this));
 }
 
 void MainView::refresh()

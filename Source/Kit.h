@@ -177,8 +177,8 @@ public:
     juce::String loadSample (int pad, const juce::File& file);
     SampleData::Ptr getSample (int pad) const;
 
-    /** Takes the sample off the pad. */
-    void clearSample (int pad);
+    /** Takes the sample off the pad and brings its settings back to their starting values. */
+    void resetPad (int pad);
 
     /** Empties every pad and brings every setting back to its starting value. */
     void reset();
@@ -223,6 +223,9 @@ public:
     double getTailSeconds() const;
 
     juce::ValueTree toValueTree() const;
+
+    /** True if the state is a complete kit. */
+    static bool canRestore (const juce::ValueTree& state);
     void fromValueTree (const juce::ValueTree& state);
 
     /** Frees replaced samples that are no longer playing. Never call this on the audio thread. */
@@ -235,6 +238,7 @@ private:
     size_t getFileBytes (uint64_t ignoredPads) const;
     SampleData::Ptr stretchSample (const SampleData& original, TimeStretch::Settings settings);
     void resetSettings();
+    void resetSettings (int pad);
 
     juce::AudioFormatManager formats;
 

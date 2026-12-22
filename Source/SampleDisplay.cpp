@@ -388,12 +388,7 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     deleteButton.setTitle ("Delete the selected cut");
 
     loadButton.onClick = [this] { onLoad(); };
-    clearButton.onClick = [this]
-    {
-        if (const auto sample = processor.kit.getSample (processor.selectedPad))
-            ask ("Clear pad " + Kit::padName (processor.selectedPad) + "? Its sample " + sample->name + " will be removed.",
-                 "Clear", [this] { onClear(); });
-    };
+    clearButton.onClick = [this] { onClear (clearButton); };
 
     const auto setFactor = [this] (float factor)
     {
@@ -705,7 +700,6 @@ void SampleDisplay::refresh()
         button.setToggleState (on, quietly);
         enable (button, hasAudio);
     };
-    enable (clearButton, sample != nullptr);
     showSwitch (loopButton, edit.loop);
     showSwitch (reverseButton, edit.reverse);
     showSwitch (normalizeButton, edit.normalize);

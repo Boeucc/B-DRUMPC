@@ -530,7 +530,7 @@ public:
             expect (rig.plugin.assignSlices (9, { { 0, 1 } }).isNotEmpty());
         }
 
-        beginTest ("Clearing a pad and Init");
+        beginTest ("Initializing a pad and the whole plug-in");
         {
             Rig rig;
             auto& kit = rig.plugin.kit;
@@ -540,11 +540,24 @@ public:
             rig.plugin.applyStretch (0, { 150, 1000, true });
             edit (rig, [] (auto& e) { e.loop = true; });
             rig.process ({ { hit (36), 0 }, { hit (37), 0 } });
-            rig.plugin.clearPad (0);
+            kit.pads[0].pitch = 5;
+            kit.pads[0].note = 40;
+            kit.pads[0].chokedBy = 2;
+            kit.pads[0].lfos[1].target = Lfo::pitch;
+            kit.pads[1].pitch = 3;
+            rig.plugin.initPad (0);
             rig.process();
             expectEquals (rig.plugin.engine.getNumPlayingVoices(), 1);
             expect (kit.getSample (0) == nullptr && kit.getSampleToPlay (0) == nullptr && kit.getSample (1) != nullptr);
             expect (kit.getEdit (0) == SampleEdit{} && kit.getStretch (0) == TimeStretch::Settings{});
+
+            BDrumpcProcessor fresh;
+            expect (kit.toValueTree().getChild (0).isEquivalentTo (fresh.kit.toValueTree().getChild (0)));
+            expectEquals (kit.pads[1].pitch.load(), 3);
+
+            // A new sample keeps the settings of the pad.
+            rig.plugin.loadSample (1, breakFile);
+            expectEquals (kit.pads[1].pitch.load(), 3);
 
             // After Init the plug-in saves the same state as a new one.
             kit.masterDb = -10.0f;
@@ -557,8 +570,40 @@ public:
             rig.plugin.init();
             rig.process();
             expectEquals (rig.plugin.engine.getNumPlayingVoices(), 0);
-            expect (kit.toValueTree().isEquivalentTo (BDrumpcProcessor().kit.toValueTree()));
+            expect (kit.toValueTree().isEquivalentTo (fresh.kit.toValueTree()));
             expectEquals (rig.plugin.selectedPad, 0);
+        }
+
+        beginTest ("Presets");
+        {
+            Rig rig, second;
+            rig.plugin.loadSample (0, breakFile);
+            rig.plugin.loadSample (40, mono);
+            rig.plugin.kit.pads[0].pitch = -3;
+            rig.plugin.kit.masterDb = -6.0f;
+            edit (rig, [] (auto& e) { e.reverse = true; });
+
+            const auto file = folder.getFile().getChildFile ("New folder/My kit 1.2.bdrumpc");
+            expect (rig.plugin.savePreset (file).isEmpty());
+            expect (rig.plugin.savePreset (file).isEmpty());
+            expectEquals (file.getParentDirectory().getNumberOfChildFiles (juce::File::findFiles), 1);
+            second.plugin.loadSample (5, mono);
+            expect (second.plugin.loadPreset (file).isEmpty());
+            expect (second.plugin.kit.toValueTree().isEquivalentTo (rig.plugin.kit.toValueTree()));
+            expect (second.plugin.kit.getSample (5) == nullptr);
+            expect (play (second, 20) == play (rig, 20));
+
+            // Any other file leaves the kit as it was.
+            const auto before = second.plugin.kit.toValueTree();
+            const auto broken = folder.getFile().getChildFile ("Broken.bdrumpc");
+            juce::MemoryBlock data;
+            file.loadFileAsData (data);
+            broken.replaceWithData (data.getData(), 40);
+            expect (second.plugin.loadPreset (broken).isNotEmpty());
+            expect (second.plugin.loadPreset (mono).isNotEmpty());
+            expect (second.plugin.loadPreset (folder.getFile().getChildFile ("Missing.bdrumpc")).isNotEmpty());
+            expect (second.plugin.savePreset (mono.getChildFile ("Impossible.bdrumpc")).isNotEmpty());
+            expect (second.plugin.kit.toValueTree().isEquivalentTo (before));
         }
 
         beginTest ("Mouse on the display");
@@ -654,12 +699,18 @@ public:
             click ("Assign");
             expect (plugin.kit.getSample (63) != nullptr);
 
-            // Clearing a pad and Init ask first.
-            click ("Clear pad");
-            expect (plugin.kit.getSample (0) != nullptr);
-            saveScreenshot (*editor, "clear");
+            // A question waits for the answer, and another pad closes it.
+            auto& display = *findChild<SampleDisplay> (*editor);
+            auto answers = 0;
+            display.ask ("Question?", "Yes", [&answers] { ++answers; });
+            click ("Yes");
+            display.ask ("Question?", "Yes", [&answers] { ++answers; });
             click ("Cancel");
-            expect (plugin.kit.getSample (0) != nullptr);
+            display.ask ("Question?", "Yes", [&answers] { ++answers; });
+            click ("B");
+            click ("A");
+            expect (findButton (*editor, "Yes") == nullptr);
+            expectEquals (answers, 1);
 
             // Outside the pads nothing happens.
             drag (wave, inWave, wave, { 300.0f, 65.0f });

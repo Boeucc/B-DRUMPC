@@ -25,6 +25,10 @@ private:
     void edited();
     void chooseSample();
     void showPresetMenu();
+    void choosePresetToSave();
+    void choosePresetToLoad();
+    void loadPreset (const juce::File& file);
+    void showClearMenu (juce::Component& button);
     void showBank (int bank);
     int dragSlice (juce::Point<int> screenPosition, bool dropped);
 

@@ -36,10 +36,15 @@ public:
     /** Returns an error message for the user, or an empty string. */
     juce::String loadSample (int pad, const juce::File& file);
 
-    void clearPad (int pad);
+    /** Brings a pad back to its initial state, without a sample. */
+    void initPad (int pad);
 
     /** Brings the whole plug-in back to its initial state. */
     void init();
+
+    /** A preset holds the whole kit, samples included. Both return an error message for the user, or an empty string. */
+    juce::String savePreset (const juce::File& file);
+    juce::String loadPreset (const juce::File& file);
 
     /** Returns an error message for the user, or an empty string. */
     juce::String applyStretch (int pad, TimeStretch::Settings settings);

@@ -10,7 +10,8 @@ Drum sampler in the style of the Akai MPC, as a VST3 plug-in for Intel Macs (mac
 - Volume, pan, mute, solo, output and "Choked by" for each pad
 - 8 stereo and 16 mono outputs; the master volume acts on Stereo 1-2 only
 - The kit is saved inside the DAW project, samples included
-- A Preset menu with Init, which brings the whole plug-in back to its initial state, and "Clear pad" for a single pad
+- Presets with the whole kit, samples included, and Init, which brings the plug-in back to its initial state
+- A pad can be initialized, or get a new sample and keep its settings
 - Pitch and fine pitch; low-pass, high-pass or band-pass filter with cutoff and resonance; ADSR that follows the note
 - 4 LFOs for each pad, in sync with the DAW or free, each assigned to one command
 - Velocity curve, on the volume and optionally on the filter; Drummer Touch

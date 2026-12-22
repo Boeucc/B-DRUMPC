@@ -277,11 +277,13 @@ void Kit::resetSettings()
     s950OnAllPads = false;
 
     for (int i = 0; i < numPads; ++i)
-    {
-        auto& pad = pads[(size_t) i];
-        Pad::visit (pad, defaultNote (i), Reset{});
-        pad.chokedBy = 0;
-    }
+        resetSettings (i);
+}
+
+void Kit::resetSettings (int pad)
+{
+    Pad::visit (pads[(size_t) pad], defaultNote (pad), Reset{});
+    pads[(size_t) pad].chokedBy = 0;
 }
 
 SampleData::Ptr Kit::decode (const juce::String& name, juce::MemoryBlock&& data, juce::String& error)
@@ -354,9 +356,10 @@ size_t Kit::getFileBytes (uint64_t ignoredPads) const
     return total;
 }
 
-void Kit::clearSample (int pad)
+void Kit::resetPad (int pad)
 {
     const juce::ScopedLock lock (storageLock);
+    resetSettings (pad);
     setSample (pad, nullptr, {}, {});
 }
 
@@ -648,6 +651,11 @@ juce::ValueTree Kit::toValueTree() const
     }
 
     return state;
+}
+
+bool Kit::canRestore (const juce::ValueTree& state)
+{
+    return state.hasType (ID::KIT) && state.getNumChildren() == numPads;
 }
 
 void Kit::fromValueTree (const juce::ValueTree& state)

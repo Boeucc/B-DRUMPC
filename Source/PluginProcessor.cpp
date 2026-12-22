@@ -1,6 +1,12 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 
+namespace
+{
+    // The first bytes of a preset file, to recognise other files.
+    const juce::String presetHeader ("B-DRUMPC preset 1\n");
+}
+
 juce::AudioProcessor::BusesProperties BDrumpcProcessor::makeBuses()
 {
     BusesProperties buses;
@@ -75,9 +81,9 @@ juce::String BDrumpcProcessor::loadSample (int pad, const juce::File& file)
     return error;
 }
 
-void BDrumpcProcessor::clearPad (int pad)
+void BDrumpcProcessor::initPad (int pad)
 {
-    kit.clearSample (pad);
+    kit.resetPad (pad);
     engine.stopPad (pad);
     kitChanged();
 }
@@ -92,6 +98,55 @@ void BDrumpcProcessor::init()
     firstSlicePad = Kit::padsPerBank;
     ++restoreCount;
     kitChanged();
+}
+
+juce::String BDrumpcProcessor::savePreset (const juce::File& file)
+{
+    file.getParentDirectory().createDirectory();
+
+    // Written beside the old file first, so that a failure never damages it.
+    juce::TemporaryFile temporary (file);
+
+    {
+        juce::FileOutputStream stream (temporary.getFile());
+
+        if (! stream.openedOk() || ! stream.writeText (presetHeader, false, false, nullptr))
+            return "The preset can't be saved here";
+
+        kit.toValueTree().writeToStream (stream);
+        stream.flush();
+
+        if (stream.getStatus().failed())
+            return "The preset can't be saved here";
+    }
+
+    return temporary.overwriteTargetFileWithTemporary() ? juce::String() : "The preset can't be saved here";
+}
+
+juce::String BDrumpcProcessor::loadPreset (const juce::File& file)
+{
+    juce::FileInputStream stream (file);
+
+    if (! stream.openedOk())
+        return "This preset can't be opened";
+
+    const auto headerLength = (int) presetHeader.getNumBytesAsUTF8();
+    juce::MemoryBlock header;
+    stream.readIntoMemoryBlock (header, headerLength);
+
+    if (header != juce::MemoryBlock (presetHeader.toRawUTF8(), (size_t) headerLength))
+        return "This file is not a B-DRUMPC preset";
+
+    const auto state = juce::ValueTree::readFromStream (stream);
+
+    if (! kit.canRestore (state))
+        return "This preset is damaged";
+
+    kit.fromValueTree (state);
+    engine.stopAllPads();
+    ++restoreCount;
+    kitChanged();
+    return {};
 }
 
 juce::String BDrumpcProcessor::applyStretch (int pad, TimeStretch::Settings settings)
