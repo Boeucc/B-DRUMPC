@@ -671,7 +671,8 @@ juce::ValueTree Kit::toValueTree() const
 
 bool Kit::canRestore (const juce::ValueTree& state)
 {
-    return state.hasType (ID::KIT) && state.getNumChildren() == numPads;
+    return state.hasType (ID::KIT)
+        && std::count_if (state.begin(), state.end(), [] (const auto& child) { return child.hasType (ID::PAD); }) == numPads;
 }
 
 void Kit::fromValueTree (const juce::ValueTree& state)

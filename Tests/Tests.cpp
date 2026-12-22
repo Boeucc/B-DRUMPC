@@ -2,6 +2,7 @@
 
 #include <functional>
 #include <iostream>
+#include <thread>
 
 /** Checks the whole plug-in from the outside: MIDI and files in, audio and saved state out. */
 class PluginTests final : public juce::UnitTest
@@ -812,6 +813,223 @@ public:
         }
     }
 
+    /** The paths of the two plug-ins come from CMake, through ctest. */
+    void testEffects()
+    {
+        const juce::File effectFile (juce::SystemStats::getEnvironmentVariable ("BDRUMPC_TEST_EFFECT", {}));
+        const juce::File ownFile (juce::SystemStats::getEnvironmentVariable ("BDRUMPC_VST3", {}));
+
+        beginTest ("Effects in the slots");
+        expect (effectFile.exists() && ownFile.exists(), "Run the tests with ctest");
+
+        const auto mono = makeWav ("Effect mono", { 0.5f }, 480000);
+        const auto stereo = makeWav ("Effect stereo", { 0.4f, 0.2f }, 480000);
+
+        expect (EffectRack::findEffects (ownFile).isEmpty());                       // an instrument
+        expect (EffectRack::findEffects (folder.getFile()).isEmpty());
+        const auto found = EffectRack::findEffects (effectFile);
+        expectEquals (found.size(), 1);
+
+        if (found.isEmpty())
+            return;
+
+        const auto description = found.getReference (0);
+        const auto setLevel = [] (Rig& rig, int slot, float level)
+        {
+            rig.plugin.effects.getInstance (slot)->getParameters()[0]->setValueNotifyingHost (level);
+        };
+        const auto run = [] (Rig& rig, int blocks) { for (int i = 0; i < blocks; ++i) rig.process(); };
+
+        // The main output, once it is steady, with the dry sound of a pad that is held.
+        {
+            Rig rig;
+            auto& pad = rig.plugin.kit.pads[0];
+            rig.plugin.loadSample (0, mono);
+            const auto tail = rig.plugin.getTailLengthSeconds();
+            pad.sends[1] = 0.5f;
+            rig.process ({ { hit (36), 0 } });
+            run (rig, 2);
+            near (rig.peak (0, 0), 0.5f);
+
+            expect (rig.plugin.loadEffect (1, description).isEmpty());
+            expectEquals (rig.plugin.effects.getName (1), juce::String ("B-DRUMPC Test Effect"));
+            expectWithinAbsoluteError (rig.plugin.getTailLengthSeconds(), tail + 7.0, 0.001);
+            run (rig, 3);
+            near (rig.peak (0, 0), 0.5f + 0.25f);
+            near (rig.peak (0, 1), 0.5f + 0.125f);
+
+            // Two effects add up, and the master acts on them.
+            expect (rig.plugin.loadEffect (0, description).isEmpty());
+            pad.sends[0] = 1.0f;
+            setLevel (rig, 0, 0.5f);
+            run (rig, 3);
+            near (rig.peak (0, 0), 0.5f + 0.25f + 0.25f);
+            rig.plugin.kit.masterDb = -6.0f;
+            run (rig, 3);
+            near (rig.peak (0, 0), Kit::dbToGain (-6.0f));
+            rig.plugin.kit.masterDb = 0.0f;
+
+            // The sends follow the volume and the mute.
+            pad.volumeDb = -6.0f;
+            run (rig, 3);
+            near (rig.peak (0, 0), Kit::dbToGain (-6.0f));
+            pad.mute = true;
+            run (rig, 3);
+            near (rig.total(), 0.0f);
+            pad.mute = false;
+            pad.volumeDb = 0.0f;
+
+            rig.plugin.removeEffect (0);
+            rig.plugin.removeEffect (1);
+            expect (rig.plugin.effects.getName (1).isEmpty());
+            run (rig, 3);
+            near (rig.peak (0, 0), 0.5f);
+        }
+
+        // A pad on another output: only the effect comes out of 1-2, with the pan unless the output is mono.
+        for (const auto output : { 3, 10 })
+        {
+            Rig rig;
+            auto& pad = rig.plugin.kit.pads[0];
+            rig.plugin.loadSample (0, stereo);
+            expect (rig.plugin.loadEffect (2, description).isEmpty());
+            pad.output = output;
+            pad.pan = -0.5f;
+            pad.sends[2] = 1.0f;
+            rig.process ({ { hit (36), 0 } });
+            run (rig, 3);
+            near (rig.peak (output), output == 3 ? 0.4f : 0.3f);
+            near (rig.peak (0, 0), 0.4f);
+            near (rig.peak (0, 1), output == 3 ? 0.05f : 0.1f);
+        }
+
+        beginTest ("The effects follow the tempo of the DAW");
+        {
+            struct PlayHead final : public juce::AudioPlayHead
+            {
+                juce::Optional<PositionInfo> getPosition() const override
+                {
+                    PositionInfo info;
+                    info.setBpm (150.0);
+                    info.setTimeInSamples (0);
+                    return info;
+                }
+            } playHead;
+
+            Rig rig;
+            rig.plugin.setPlayHead (&playHead);
+            expect (rig.plugin.loadEffect (0, description).isEmpty());
+            setLevel (rig, 0, 0.0f);
+            run (rig, 3);
+            near (rig.peak (0, 0), 0.15f);
+        }
+
+        beginTest ("Projects and presets keep the effects");
+        {
+            Rig first, second;
+            first.plugin.loadSample (0, mono);
+            first.plugin.kit.pads[0].sends[1] = 1.0f;
+            expect (first.plugin.loadEffect (1, description).isEmpty());
+            setLevel (first, 1, 0.5f);
+            run (first, 2);
+
+            juce::MemoryBlock state;
+            first.plugin.getStateInformation (state);
+            second.plugin.setStateInformation (state.getData(), (int) state.getSize());
+
+            const auto check = [&] (Rig& rig)
+            {
+                rig.process ({ { hit (36), 0 } });
+                run (rig, 3);
+                near (rig.peak (0, 0), 0.75f);
+            };
+            check (second);
+
+            // Another sample rate and block size.
+            second.plugin.prepareToPlay (rate, blockSize / 4);
+            check (second);
+
+            const auto preset = folder.getFile().getChildFile ("Effects.bdrumpc");
+            expect (first.plugin.savePreset (preset).isEmpty());
+            second.plugin.init();
+            expect (second.plugin.effects.getInstance (1) == nullptr);
+            expect (second.plugin.loadPreset (preset).isEmpty());
+            check (second);
+
+            // On a thread that is not the message thread the effects come a moment later, and nothing is lost meanwhile.
+            Rig third;
+            juce::MemoryBlock early;
+            std::thread ([&]
+            {
+                third.plugin.setStateInformation (state.getData(), (int) state.getSize());
+                third.plugin.getStateInformation (early);
+            }).join();
+            const auto restores = third.plugin.getRestoreCount();
+            expect (early == state);
+            expect (third.plugin.effects.getInstance (1) == nullptr);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (200);
+            expect (third.plugin.effects.getInstance (1) != nullptr);
+            expectEquals (third.plugin.getRestoreCount(), restores + 1);
+            check (third);
+        }
+
+        beginTest ("An effect that is not installed is kept in the project");
+        {
+            auto elsewhere = description;
+            elsewhere.fileOrIdentifier = folder.getFile().getChildFile ("Gone.vst3").getFullPathName();
+            Rig rig;
+            expect (rig.plugin.loadEffect (0, elsewhere).isNotEmpty());
+            expect (rig.plugin.effects.getName (0).isEmpty());
+
+            expect (rig.plugin.loadEffect (0, description).isEmpty());
+            juce::MemoryBlock state, again;
+            rig.plugin.getStateInformation (state);
+            auto tree = juce::ValueTree::readFromData (state.getData(), state.getSize());
+            auto saved = tree.getChildWithName ("EFFECTS").getChild (0);
+            saved.setProperty ("description", elsewhere.createXml()->toString (juce::XmlElement::TextFormat().singleLine()), nullptr);
+            state.reset();
+
+            {
+                juce::MemoryOutputStream stream (state, false);
+                tree.writeToStream (stream);
+            }
+
+            rig.plugin.setStateInformation (state.getData(), (int) state.getSize());
+            expect (rig.plugin.effects.isMissing (0) && rig.plugin.effects.getInstance (0) == nullptr);
+            expectEquals (rig.plugin.effects.getName (0), juce::String ("B-DRUMPC Test Effect"));
+            rig.process();
+            rig.plugin.getStateInformation (again);
+            expect (again == state);
+
+            rig.plugin.removeEffect (0);
+            expect (! rig.plugin.effects.isMissing (0));
+        }
+
+        beginTest ("Changing the effects while the sound plays");
+        {
+            Rig rig;
+            rig.plugin.loadSample (0, mono);
+            rig.plugin.kit.pads[0].sends[0] = 1.0f;
+            std::atomic<bool> stop { false };
+            std::thread audio ([&]
+            {
+                while (! stop)
+                    rig.process ({ { hit (36), 0 } });
+            });
+
+            for (int i = 0; i < 10; ++i)
+            {
+                expect (rig.plugin.loadEffect (i % 2, description).isEmpty());
+                juce::MemoryBlock state;
+                rig.plugin.getStateInformation (state);
+                rig.plugin.removeEffect ((i + 1) % 2);
+            }
+
+            stop = true;
+            audio.join();
+        }
+    }
+
     /** Set BDRUMPC_SCREENSHOT to a PNG path to look at the interface. */
     static void saveScreenshot (juce::Component& editor, const juce::String& name)
     {
@@ -1322,7 +1540,7 @@ public:
                 Pad::visit (first.kit.pads[(size_t) i], 0, collect (a));
                 Pad::visit (second.kit.pads[(size_t) i], 0, collect (b));
                 expect (a == b);
-                expectEquals ((int) a.size(), 25 + 4 * 7);
+                expectEquals ((int) a.size(), 25 + 3 + 4 * 7);
             }
 
             expect (second.kit.s950OnAllPads);
@@ -1597,6 +1815,7 @@ public:
         }
 
         testDisplay();
+        testEffects();
 
         beginTest ("Editor");
         {
@@ -1614,6 +1833,7 @@ public:
             plugin.kit.pads[2].lfos[1].target = Lfo::cutoff;
             plugin.kit.pads[2].lfos[2].target = Lfo::fine;
             plugin.kit.pads[2].lfos[3].target = Lfo::volume;
+            plugin.kit.pads[2].sends[0] = 0.35f;
             plugin.selectedPad = 2;
             std::unique_ptr<juce::AudioProcessorEditor> editor (plugin.createEditor());
             expect (editor != nullptr);
@@ -1632,6 +1852,36 @@ public:
             }
 
             saveScreenshot (*editor, "pad");
+
+            // The window of an effect closes before the effect goes away, and with the editor.
+            const auto effects = EffectRack::findEffects (juce::File (juce::SystemStats::getEnvironmentVariable ("BDRUMPC_TEST_EFFECT", {})));
+
+            if (effects.isEmpty())
+                return;
+
+            auto* view = dynamic_cast<MainView*> (editor->getChildComponent (0));
+            expect (view != nullptr);
+            const auto numWindows = [] { return juce::TopLevelWindow::getNumTopLevelWindows(); };
+            expect (plugin.loadEffect (0, effects.getReference (0)).isEmpty());
+            expect (plugin.loadEffect (1, effects.getReference (0)).isEmpty());
+            view->refresh();
+            saveScreenshot (*editor, "effects");
+            view->openEffect (0);
+            view->openEffect (1);
+            view->openEffect (1);
+            expectEquals (numWindows(), 2);
+            expect (juce::TopLevelWindow::getTopLevelWindow (0)->getWidth() > 100);
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (300);
+            plugin.removeEffect (0);
+            expectEquals (numWindows(), 1);
+            dynamic_cast<juce::DocumentWindow*> (juce::TopLevelWindow::getTopLevelWindow (0))->closeButtonPressed();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (100);
+            expectEquals (numWindows(), 0);
+            view->openEffect (1);
+            expectEquals (numWindows(), 1);
+            editor.reset();
+            expectEquals (numWindows(), 0);
+            expect (plugin.effects.getInstance (1) != nullptr);
         }
     }
 };

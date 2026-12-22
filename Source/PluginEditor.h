@@ -19,6 +19,9 @@ public:
     /** Shows the current state of the kit. */
     void refresh();
 
+    /** Shows the window of the effect in a slot. */
+    void openEffect (int slot);
+
 private:
     void timerCallback() override;
     void selectPad (int pad);
@@ -29,6 +32,9 @@ private:
     void choosePresetToLoad();
     void loadPreset (const juce::File& file);
     void showClearMenu (juce::Component& button);
+    void showEffectMenu (int slot);
+    void chooseEffect (int slot, const juce::File& file);
+    void loadEffect (int slot, const juce::PluginDescription& description);
     void showBank (int bank);
     int dragSlice (juce::Point<int> screenPosition, bool dropped);
 
@@ -42,6 +48,10 @@ private:
     juce::ComboBox channelBox;
     FlatButton presetButton, s950Button;
     juce::Slider masterSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+
+    juce::OwnedArray<juce::Label> effectLabels;
+    juce::OwnedArray<FlatButton> effectButtons;
+    std::array<std::unique_ptr<juce::DocumentWindow>, EffectRack::numSlots> effectWindows;
 
     SampleDisplay display;
 

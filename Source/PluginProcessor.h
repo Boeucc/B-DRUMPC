@@ -22,7 +22,7 @@ public:
     const juce::String getName() const override                     { return "B-DRUMPC"; }
     bool acceptsMidi() const override                               { return true; }
     bool producesMidi() const override                              { return false; }
-    double getTailLengthSeconds() const override                    { return kit.getTailSeconds(); }
+    double getTailLengthSeconds() const override;
 
     int getNumPrograms() override                                   { return 1; }
     int getCurrentProgram() override                                { return 0; }
@@ -42,7 +42,11 @@ public:
     /** Brings the whole plug-in back to its initial state. */
     void init();
 
-    /** A preset holds the whole kit, samples included. Both return an error message for the user, or an empty string. */
+    /** Loads an effect into a slot, or empties it. The first returns an error message for the user, or an empty string. */
+    juce::String loadEffect (int slot, const juce::PluginDescription& description);
+    void removeEffect (int slot);
+
+    /** A preset holds the whole kit, samples and effects included. Both return an error message for the user, or an empty string. */
     juce::String savePreset (const juce::File& file);
     juce::String loadPreset (const juce::File& file);
 
@@ -59,7 +63,8 @@ public:
     int getRestoreCount() const                                     { return restoreCount.load(); }
 
     Kit kit;
-    DrumEngine engine { kit };
+    EffectRack effects;
+    DrumEngine engine { kit, effects };
 
     // Kept here so that they survive closing and reopening the editor.
     int selectedPad = 0;
@@ -70,7 +75,9 @@ public:
 
 private:
     static BusesProperties makeBuses();
-    void timerCallback() override                                   { kit.releaseUnusedSamples(); }
+    void timerCallback() override;
+    juce::ValueTree makeState() const;
+    void restoreState (const juce::ValueTree& state);
 
     std::atomic<int> restoreCount { 0 };
 

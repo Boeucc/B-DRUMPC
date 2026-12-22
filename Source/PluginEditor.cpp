@@ -12,6 +12,33 @@ namespace
         const auto library = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);     // ~/Library
         return library.getChildFile ("Audio/Presets/Boeucc/B-DRUMPC");
     }
+
+    /** Shows the interface of an effect, or a plain list of its settings if it has none. */
+    class EffectWindow final : public juce::DocumentWindow
+    {
+    public:
+        EffectWindow (const juce::String& name, juce::AudioPluginInstance& instance, std::function<void()> onCloseButton)
+            : DocumentWindow (name, Colours::frame, closeButton), onClose (std::move (onCloseButton))
+        {
+            auto* editor = instance.createEditorAndMakeActive();
+
+            if (editor == nullptr)
+                editor = new juce::GenericAudioProcessorEditor (instance);
+
+            setUsingNativeTitleBar (true);
+            setContentOwned (editor, true);
+            setResizable (editor->isResizable(), false);
+            setAlwaysOnTop (true);      // the window of the DAW would cover it
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+        }
+
+        ~EffectWindow() override                { clearContentComponent(); }
+        void closeButtonPressed() override      { juce::MessageManager::callAsync (onClose); }
+
+    private:
+        std::function<void()> onClose;
+    };
 }
 
 MainView::MainView (BDrumpcProcessor& p)
@@ -46,6 +73,19 @@ MainView::MainView (BDrumpcProcessor& p)
 
     presetButton.onClick = [this] { showPresetMenu(); };
     addAndMakeVisible (presetButton);
+
+    for (int i = 0; i < EffectRack::numSlots; ++i)
+    {
+        const auto name = "FX " + juce::String (i + 1);
+        addLabel (*effectLabels.add (new juce::Label()), name, uiFont (15.0f, true));
+        auto* button = effectButtons.add (new FlatButton ("Load VST3", FlatButton::panelStyle(), uiFont (14.0f, true)));
+        button->setTitle (name);
+        button->onClick = [this, i] { showEffectMenu (i); };
+        addAndMakeVisible (button);
+    }
+
+    // The window of an effect must be closed before the effect goes away.
+    processor.effects.onSlotChanging = [this] (int slot) { effectWindows[(size_t) slot].reset(); };
 
     s950Button.onClick = [this]
     {
@@ -125,6 +165,7 @@ MainView::MainView (BDrumpcProcessor& p)
 MainView::~MainView()
 {
     stopTimer();
+    processor.effects.onSlotChanging = nullptr;
 }
 
 void MainView::timerCallback()
@@ -135,6 +176,15 @@ void MainView::timerCallback()
         panel.reset();
         display.reset();
         refresh();
+
+        juce::StringArray missing;
+
+        for (int i = 0; i < EffectRack::numSlots; ++i)
+            if (processor.effects.isMissing (i))
+                missing.add (processor.effects.getName (i));
+
+        if (! missing.isEmpty())
+            display.showMessage ("Effects not found on this computer: " + missing.joinIntoString (", "));
     }
 }
 
@@ -306,6 +356,83 @@ void MainView::showClearMenu (juce::Component& button)
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (button).withDeletionCheck (*this));
 }
 
+void MainView::showEffectMenu (int slot)
+{
+    const auto& effects = processor.effects;
+    const auto name = effects.getName (slot);
+    const auto isLoaded = effects.getInstance (slot) != nullptr;
+
+    juce::PopupMenu installed;
+
+    for (const auto& file : EffectRack::findInstalled())
+        if (const auto fileName = file.getFileNameWithoutExtension(); fileName != processor.getName())
+            installed.addItem (fileName, [this, slot, file] { chooseEffect (slot, file); });
+
+    if (installed.getNumItems() == 0)
+        installed.addItem ("No VST3 plug-ins found", false, false, nullptr);
+
+    juce::PopupMenu menu;
+
+    if (name.isEmpty())
+    {
+        menu = std::move (installed);
+    }
+    else
+    {
+        menu.addSectionHeader (isLoaded ? name : name + " (not found)");
+        menu.addItem ("Open", isLoaded, false, [this, slot] { openEffect (slot); });
+        menu.addSubMenu ("Replace with", installed);
+        menu.addItem ("Remove", [this, slot] { processor.removeEffect (slot); refresh(); });
+    }
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (effectButtons[slot]).withDeletionCheck (*this));
+}
+
+void MainView::chooseEffect (int slot, const juce::File& file)
+{
+    const auto found = EffectRack::findEffects (file);
+
+    if (found.isEmpty())
+        display.showMessage (file.getFileNameWithoutExtension() + " can't be used: it has no effect that this plug-in can load");
+    else if (found.size() == 1)
+        loadEffect (slot, found.getReference (0));
+    else
+    {
+        // Some files hold many effects.
+        juce::PopupMenu menu;
+
+        for (const auto& description : found)
+            menu.addItem (description.name, [this, slot, description] { loadEffect (slot, description); });
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (effectButtons[slot]).withDeletionCheck (*this));
+    }
+}
+
+void MainView::loadEffect (int slot, const juce::PluginDescription& description)
+{
+    const auto error = processor.loadEffect (slot, description);
+    refresh();
+    display.showMessage (error);
+
+    if (error.isEmpty())
+        openEffect (slot);
+}
+
+void MainView::openEffect (int slot)
+{
+    auto& window = effectWindows[(size_t) slot];
+
+    if (window != nullptr)
+        window->toFront (true);
+    else if (auto* instance = processor.effects.getInstance (slot))
+        window = std::make_unique<EffectWindow> ("FX " + juce::String (slot + 1) + ": " + processor.effects.getName (slot), *instance,
+                                                 [safe = juce::Component::SafePointer<MainView> (this), slot]
+                                                 {
+                                                     if (safe != nullptr)
+                                                         safe->effectWindows[(size_t) slot].reset();
+                                                 });
+}
+
 void MainView::refresh()
 {
     const auto& kit = processor.kit;
@@ -316,6 +443,12 @@ void MainView::refresh()
     s950Button.setToggleState (kit.s950OnAllPads, quietly);
     masterSlider.setValue (kit.masterDb, quietly);
     masterValue.setText (dbText (kit.masterDb), quietly);
+
+    for (int i = 0; i < EffectRack::numSlots; ++i)
+    {
+        const auto name = processor.effects.getName (i);
+        effectButtons[i]->setButtonText (name.isEmpty() ? "Load VST3" : processor.effects.isMissing (i) ? "Missing: " + name : name);
+    }
 
     for (int i = 0; i < Kit::numBanks; ++i)
         bankButtons[i]->setToggleState (i == bank(), quietly);
@@ -364,6 +497,13 @@ void MainView::resized()
 {
     title.setBounds (24, 20, 176, 36);
     presetButton.setBounds (206, 21, 84, 34);
+
+    for (int i = 0; i < EffectRack::numSlots; ++i)
+    {
+        effectLabels[i]->setBounds (304 + i * 126, 20, 32, 36);
+        effectButtons[i]->setBounds (337 + i * 126, 21, 86, 34);
+    }
+
     channelLabel.setBounds (684, 20, 96, 36);
     channelBox.setBounds (786, 21, 56, 34);
     s950Button.setBounds (856, 21, 138, 34);

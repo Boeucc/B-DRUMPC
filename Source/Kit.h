@@ -91,7 +91,7 @@ struct Lfo
 /** All the settings of a pad. */
 struct Pad
 {
-    static constexpr int numLfos = 4;
+    static constexpr int numLfos = 4, numSends = 3;
 
     /** When the note ends, ADSR fades with the release and Touch stops at once. Loop repeats the loop while
         the note is held, then fades with the release. One Shot always plays the whole sample.
@@ -119,6 +119,8 @@ struct Pad
 
     std::atomic<bool> s950;
     std::atomic<float> bandwidth;
+
+    std::array<std::atomic<float>, numSends> sends;         // to the effect slots, 0 to 1
 
     std::array<Lfo, numLfos> lfos;
 
@@ -152,6 +154,9 @@ struct Pad
         visitor ("touchSlope", pad.touchSlope, 12, 6, 24);
         visitor ("s950", pad.s950, false);
         visitor ("bandwidth", pad.bandwidth, 12000.0f, 3000.0f, 19200.0f);
+
+        for (size_t i = 0; i < numSends; ++i)
+            visitor ("send" + juce::String (i + 1), pad.sends[i], 0.0f, 0.0f, 1.0f);
 
         for (size_t i = 0; i < numLfos; ++i)
         {

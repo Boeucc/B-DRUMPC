@@ -46,6 +46,9 @@ private:
     FlatButton chokeButton;
     ChokeList chokeList;
 
+    std::array<juce::Label, Pad::numSends> sendLabels, sendValues;
+    juce::OwnedArray<juce::Slider> sendSliders;
+
     FlatButton s950Button;
     juce::Label bandwidthLabel, bandwidthValue, converterLabel, stretchLabel, percentLabel, dTimeLabel;
     juce::Slider bandwidthSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };

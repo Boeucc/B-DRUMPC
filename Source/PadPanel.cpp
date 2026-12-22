@@ -106,6 +106,18 @@ PadPanel::PadPanel (BDrumpcProcessor& p)
     chokeList.onClose = [this] { chokeList.setVisible (false); };
 
     //==============================================================================
+    for (int i = 0; i < Pad::numSends; ++i)
+    {
+        const auto name = "FX " + juce::String (i + 1) + " Send";
+        addLabel (sendLabels[(size_t) i], name, 14.0f);
+        addLabel (sendValues[(size_t) i], {}, 14.0f, juce::Justification::centredRight);
+        auto* slider = sendSliders.add (new juce::Slider (juce::Slider::LinearHorizontal, juce::Slider::NoTextBox));
+        addSlider (*slider, name, 0.0, 1.0, 0.01);
+        slider->setDoubleClickReturnValue (true, 0.0);
+        slider->onValueChange = [this, edited, slider, i] { pad().sends[(size_t) i] = (float) slider->getValue(); edited(); };
+    }
+
+    //==============================================================================
     s950Button.onClick = [this, edited] { pad().s950 = ! pad().s950; edited(); };
     addAndMakeVisible (s950Button);
 
@@ -368,6 +380,13 @@ void PadPanel::refresh()
     outputBox.setSelectedId (p.output + 1, quietly);
     chokeButton.setButtonText (chokeText (p.chokedBy));
 
+    for (int i = 0; i < Pad::numSends; ++i)
+    {
+        const auto send = p.sends[(size_t) i].load();
+        sendSliders[i]->setValue (send, quietly);
+        sendValues[(size_t) i].setText (percentText (send), quietly);
+    }
+
     const auto s950 = processor.kit.usesS950 (processor.selectedPad);
     const auto everywhere = processor.kit.s950OnAllPads.load();
     s950Button.setButtonText (everywhere ? "S950 on all pads" : "S950 on this pad");
@@ -515,6 +534,14 @@ void PadPanel::resized()
     chokeLabel.setBounds (316, 50, 68, 28);
     chokeButton.setBounds (386, 50, 98, 28);
     chokeList.setBounds (254, 84, 230, 330);
+
+    for (int i = 0; i < Pad::numSends; ++i)
+    {
+        const auto column = left + i * 160;
+        sendLabels[(size_t) i].setBounds (column, 90, 90, 20);
+        sendValues[(size_t) i].setBounds (column + 96, 90, 50, 20);
+        sendSliders[i]->setBounds (column - 4, 112, 154, 28);
+    }
 
     auto y = s950Top + 11;
     s950Button.setBounds (left, y, 118, 28);

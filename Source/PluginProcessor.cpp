@@ -22,6 +22,7 @@ juce::AudioProcessor::BusesProperties BDrumpcProcessor::makeBuses()
 
 BDrumpcProcessor::BDrumpcProcessor() : AudioProcessor (makeBuses())
 {
+    effects.onRestored = [this] { ++restoreCount; };
     startTimer (2000);
 }
 
@@ -47,8 +48,17 @@ bool BDrumpcProcessor::isBusesLayoutSupported (const BusesLayout& layout) const
     return true;
 }
 
-void BDrumpcProcessor::prepareToPlay (double sampleRate, int)
+void BDrumpcProcessor::timerCallback()
 {
+    kit.releaseUnusedSamples();
+
+    if (effects.hasChanged())
+        kitChanged();
+}
+
+void BDrumpcProcessor::prepareToPlay (double sampleRate, int maximumBlockSize)
+{
+    effects.prepare (sampleRate, maximumBlockSize);
     engine.prepare (sampleRate);
 }
 
@@ -62,6 +72,8 @@ void BDrumpcProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Mid
     const juce::ScopedNoDenormals noDenormals;
     engine.process (*this, buffer, midi);
 }
+
+double BDrumpcProcessor::getTailLengthSeconds() const     { return kit.getTailSeconds() + effects.getTailSeconds(); }
 
 juce::AudioProcessorEditor* BDrumpcProcessor::createEditor()
 {
@@ -91,6 +103,7 @@ void BDrumpcProcessor::initPad (int pad)
 void BDrumpcProcessor::init()
 {
     kit.reset();
+    effects.removeAll();
     engine.stopAllPads();
     selectedPad = 0;
     selectedLfo = 0;
@@ -98,6 +111,37 @@ void BDrumpcProcessor::init()
     firstSlicePad = Kit::padsPerBank;
     ++restoreCount;
     kitChanged();
+}
+
+juce::String BDrumpcProcessor::loadEffect (int slot, const juce::PluginDescription& description)
+{
+    const auto error = effects.load (slot, description);
+
+    if (error.isEmpty())
+        kitChanged();
+
+    return error;
+}
+
+void BDrumpcProcessor::removeEffect (int slot)
+{
+    effects.remove (slot);
+    kitChanged();
+}
+
+juce::ValueTree BDrumpcProcessor::makeState() const
+{
+    auto state = kit.toValueTree();
+    state.appendChild (effects.toValueTree(), nullptr);
+    return state;
+}
+
+void BDrumpcProcessor::restoreState (const juce::ValueTree& state)
+{
+    kit.fromValueTree (state);
+    effects.fromValueTree (state.getChildWithName ("EFFECTS"));
+    engine.stopAllPads();
+    ++restoreCount;
 }
 
 juce::String BDrumpcProcessor::savePreset (const juce::File& file)
@@ -113,7 +157,7 @@ juce::String BDrumpcProcessor::savePreset (const juce::File& file)
         if (! stream.openedOk() || ! stream.writeText (presetHeader, false, false, nullptr))
             return "The preset can't be saved here";
 
-        kit.toValueTree().writeToStream (stream);
+        makeState().writeToStream (stream);
         stream.flush();
 
         if (stream.getStatus().failed())
@@ -142,9 +186,7 @@ juce::String BDrumpcProcessor::loadPreset (const juce::File& file)
     if (! kit.canRestore (state))
         return "This preset is damaged";
 
-    kit.fromValueTree (state);
-    engine.stopAllPads();
-    ++restoreCount;
+    restoreState (state);
     kitChanged();
     return {};
 }
@@ -185,19 +227,15 @@ void BDrumpcProcessor::kitChanged()
 void BDrumpcProcessor::getStateInformation (juce::MemoryBlock& destination)
 {
     juce::MemoryOutputStream stream (destination, false);
-    kit.toValueTree().writeToStream (stream);
+    makeState().writeToStream (stream);
 }
 
 void BDrumpcProcessor::setStateInformation (const void* data, int size)
 {
     const auto state = juce::ValueTree::readFromData (data, static_cast<size_t> (size));
 
-    if (! state.isValid())
-        return;
-
-    kit.fromValueTree (state);
-    engine.stopAllPads();
-    ++restoreCount;
+    if (kit.canRestore (state))
+        restoreState (state);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

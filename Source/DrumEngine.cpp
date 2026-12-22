@@ -70,6 +70,7 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
             if (voice.isPlaying() && voice.note == mouse && (releases & Kit::bit (voice.pad)) != 0)
                 endNote (voice);
 
+    EffectRack::Block effectBlock (effects, numSamples);
     const auto channel = kit.midiChannel.load();
     int rendered = 0;
 
@@ -81,7 +82,7 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
             continue;
 
         const auto position = juce::jlimit (rendered, numSamples, metadata.samplePosition);
-        render (rendered, position - rendered);
+        render (effectBlock, rendered, position - rendered);
         rendered = position;
 
         if (message.isAllSoundOff())
@@ -109,7 +110,8 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
         hitPads (hits, message.getFloatVelocity(), message.getNoteNumber());
     }
 
-    render (rendered, numSamples - rendered);
+    render (effectBlock, rendered, numSamples - rendered);
+    effectBlock.process (buses[0].left, buses[0].right, processor.getPlayHead());
     currentGains = targetGains;
 
     const auto watched = getModulation (watchedPad, numSamples);
@@ -148,7 +150,10 @@ void DrumEngine::updateTargetGains()
         const auto pan = pad.pan.load();
 
         // The pan is a balance: in the centre the sample plays unchanged.
-        targetGains[i] = { gain * juce::jmin (1.0f, 1.0f - pan), gain * juce::jmin (1.0f, 1.0f + pan), gain };
+        targetGains[i] = { gain * juce::jmin (1.0f, 1.0f - pan), gain * juce::jmin (1.0f, 1.0f + pan), gain, {} };
+
+        for (size_t j = 0; j < pad.sends.size(); ++j)
+            targetGains[i].sends[j] = pad.sends[j];
     }
 
     if (! gainsAreValid)
@@ -294,17 +299,17 @@ void DrumEngine::fadeOut (Voice& voice, double seconds)
     voice.fadeRemaining = voice.fadeLength;
 }
 
-void DrumEngine::render (int start, int numSamples)
+void DrumEngine::render (const EffectRack::Block& sends, int start, int numSamples)
 {
     if (numSamples <= 0)
         return;
 
     for (auto& voice : voices)
         for (int done = 0; done < numSamples && voice.sample != nullptr; done += chunkLength)
-            renderChunk (voice, start + done, juce::jmin (chunkLength, numSamples - done));
+            renderChunk (voice, sends, start + done, juce::jmin (chunkLength, numSamples - done));
 }
 
-void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
+void DrumEngine::renderChunk (Voice& voice, const EffectRack::Block& sends, int start, int numSamples)
 {
     const auto& pad = kit.pads[(size_t) voice.pad];
     const auto& audio = voice.sample->audio;
@@ -395,6 +400,22 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
     const auto& from = currentGains[(size_t) voice.pad];
     const auto& to = targetGains[(size_t) voice.pad];
 
+    // Sends. They follow the volume, and the pan too unless the output is mono.
+    struct Send
+    {
+        float *left, *right;
+        float leftFrom, leftTo, rightFrom, rightTo;
+    };
+
+    std::array<Send, Pad::numSends> activeSends;
+    size_t numActiveSends = 0;
+
+    for (size_t i = 0; i < activeSends.size(); ++i)
+        if (auto* left = sends.getSend ((int) i, 0); left != nullptr && (from.sends[i] > 0.0f || to.sends[i] > 0.0f))
+            activeSends[numActiveSends++] = { left + start, sends.getSend ((int) i, 1) + start,
+                                              from.sends[i] * (stereo ? from.left : from.mono), to.sends[i] * (stereo ? to.left : to.mono),
+                                              from.sends[i] * (stereo ? from.right : from.mono), to.sends[i] * (stereo ? to.right : to.mono) };
+
     voice.justStarted = false;
 
     for (int i = 0; i < numSamples; ++i)
@@ -470,6 +491,13 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
         {
             // Half of each side, so that a sample keeps the same level on a mono output.
             bus.left[start + i] += 0.5f * (left + right) * gain * ramp (from.mono, to.mono);
+        }
+
+        for (size_t j = 0; j < numActiveSends; ++j)
+        {
+            const auto& send = activeSends[j];
+            send.left[i] += left * gain * ramp (send.leftFrom, send.leftTo);
+            send.right[i] += right * gain * ramp (send.rightFrom, send.rightTo);
         }
     }
 

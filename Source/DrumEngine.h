@@ -1,16 +1,15 @@
 #pragma once
 
-#include "Kit.h"
+#include "EffectRack.h"
 
-#include <juce_audio_processors/juce_audio_processors.h>
-
-/** Plays the kit: MIDI and mouse hits in, 8 stereo and 16 mono output buses out. */
+/** Plays the kit: MIDI and mouse hits in, 8 stereo and 16 mono output buses out.
+    The effects of the rack come out of the main output. */
 class DrumEngine
 {
 public:
     static constexpr int maxVoices = Kit::numPads;      // each pad plays one sound at a time
 
-    explicit DrumEngine (Kit& kitToPlay) : kit (kitToPlay) {}
+    DrumEngine (Kit& kitToPlay, EffectRack& rack) : kit (kitToPlay), effects (rack) {}
 
     void prepare (double sampleRate);
     void process (juce::AudioProcessor& processor, juce::AudioBuffer<float>& buffer, const juce::MidiBuffer& midi);
@@ -78,6 +77,7 @@ private:
     struct PadGains
     {
         float left = 0.0f, right = 0.0f, mono = 0.0f;
+        std::array<float, Pad::numSends> sends {};      // on top of the others
     };
 
     struct BusChannels
@@ -94,10 +94,11 @@ private:
     void endNote (Voice&);
     void stopVoices (uint64_t padMask);
     void fadeOut (Voice& voice, double seconds = 0.003);
-    void render (int start, int numSamples);
-    void renderChunk (Voice& voice, int start, int numSamples);
+    void render (const EffectRack::Block& sends, int start, int numSamples);
+    void renderChunk (Voice& voice, const EffectRack::Block& sends, int start, int numSamples);
 
     Kit& kit;
+    EffectRack& effects;
     double outputRate = 44100.0;
     int blockLength = 1;
     uint64_t nextAge = 0;
