@@ -8,7 +8,7 @@
 class DrumEngine
 {
 public:
-    static constexpr int maxVoices = 64;
+    static constexpr int maxVoices = Kit::numPads;      // each pad plays one sound at a time
 
     explicit DrumEngine (Kit& kitToPlay) : kit (kitToPlay) {}
 

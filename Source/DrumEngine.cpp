@@ -114,14 +114,15 @@ void DrumEngine::hitPads (uint64_t padMask, float velocity)
     if (padMask == 0)
         return;
 
-    // Pads hit at the same moment must not stop each other, so all stops come first.
-    uint64_t choked = 0;
+    // A pad that is still playing starts again from the beginning. Pads hit at the same moment
+    // must not stop each other, so all stops come first.
+    uint64_t stopped = padMask;
 
     for (int i = 0; i < Kit::numPads; ++i)
         if ((kit.pads[(size_t) i].chokedBy & padMask) != 0)
-            choked |= Kit::bit (i);
+            stopped |= Kit::bit (i);
 
-    stopVoices (choked);
+    stopVoices (stopped);
 
     for (int i = 0; i < Kit::numPads; ++i)
         if ((padMask & Kit::bit (i)) != 0)
@@ -135,19 +136,6 @@ void DrumEngine::startVoice (int pad, float velocity)
     if (sample == nullptr || sample->audio.getNumSamples() == 0)
         return;
 
-    const auto older = [] (const Voice* a, const Voice& b) { return a == nullptr || b.age < a->age; };
-
-    if (getNumPlayingVoices() >= maxVoices)
-    {
-        Voice* oldest = nullptr;
-
-        for (auto& voice : voices)
-            if (voice.isPlaying() && older (oldest, voice))
-                oldest = &voice;
-
-        fadeOut (*oldest);
-    }
-
     Voice* target = nullptr;
 
     for (auto& voice : voices)
@@ -157,9 +145,10 @@ void DrumEngine::startVoice (int pad, float velocity)
             break;
         }
 
+    // With no free voice left, cut the one that has been fading out for longest.
     if (target == nullptr)
         for (auto& voice : voices)
-            if (! voice.isPlaying() && older (target, voice))
+            if (! voice.isPlaying() && (target == nullptr || voice.age < target->age))
                 target = &voice;
 
     target->increment = sample->sampleRate / outputRate;

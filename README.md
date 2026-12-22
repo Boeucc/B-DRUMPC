@@ -4,7 +4,8 @@ Drum sampler in the style of the Akai MPC, as a VST3 plug-in for Intel Macs (mac
 
 ## What works now (step 1 of 5)
 
-- 16 pads in 4 banks: 64 sounds, mono or stereo, up to 64 voices at once (the oldest one stops first)
+- 16 pads in 4 banks: 64 sounds, mono or stereo, that can all play at once
+- Hitting a pad that is still playing starts its sample again from the beginning
 - Pads play from the mouse and from MIDI, on one channel (10 at first), with an editable note for each pad
 - Volume, pan, mute, solo, output and "Choked by" for each pad
 - 8 stereo and 16 mono outputs; the master volume acts on Stereo 1-2 only

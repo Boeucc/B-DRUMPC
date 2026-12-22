@@ -254,7 +254,7 @@ public:
             rig.process ({ { hit (37), 0 } });
             rig.process();
             near (rig.peak (0), 0.0f);
-            near (rig.peak (1), 1.0f);
+            near (rig.peak (1), 0.5f);
         }
 
         beginTest ("Two pads on the same note play together, even if one chokes the other");
@@ -271,27 +271,55 @@ public:
             near (rig.peak (1), 0.5f);
         }
 
-        beginTest ("64 voices, then the oldest stops");
+        beginTest ("Hitting a pad again restarts it, from MIDI and from the mouse");
+        {
+            for (const auto mouse : { false, true })
+            {
+                Rig rig;
+                rig.plugin.loadSample (0, makeWav ("Restart", { 0.5f }, 1000));
+                rig.process ({ { hit (36), 0 } });
+
+                if (mouse)
+                {
+                    rig.plugin.engine.triggerPad (0);
+                    rig.process();
+                }
+                else
+                {
+                    rig.process ({ { hit (36), 0 } });
+                }
+
+                // The first sound has faded out, so the level is that of a single one.
+                near (rig.buffer.getSample (0, 200), 0.5f);
+                expectEquals (rig.plugin.engine.getNumPlayingVoices(), 1);
+
+                // The first sound would have ended at 1000, the second one lasts until 512 + 1000.
+                rig.process();
+                near (rig.buffer.getSample (0, 480), 0.5f);
+                near (rig.buffer.getSample (0, 490), 0.0f);
+            }
+        }
+
+        beginTest ("All 64 pads play together, and fast hits never pile up");
         {
             Rig rig;
-            rig.plugin.loadSample (0, mono);
-            rig.plugin.loadSample (1, mono);
-            rig.plugin.kit.pads[0].output = 1;
-            rig.process ({ { hit (36), 0 } });
 
-            for (int i = 0; i < 63; ++i)
-                rig.process ({ { hit (37, 0.01f), 0 } });
+            for (int i = 0; i < Kit::numPads; ++i)
+            {
+                rig.plugin.loadSample (i, mono);
+                rig.plugin.engine.triggerPad (i);
+            }
 
-            expectEquals (rig.plugin.engine.getNumPlayingVoices(), 64);
-            near (rig.peak (1), 0.5f);
-            rig.process ({ { hit (37, 0.01f), 0 } });
             rig.process();
             expectEquals (rig.plugin.engine.getNumPlayingVoices(), 64);
-            near (rig.peak (1), 0.0f);
 
-            for (int i = 0; i < 40; ++i)
-                rig.process ({ { hit (37), 0 }, { hit (37), 1 }, { hit (37), 2 }, { hit (37), 3 }, { hit (37), 4 } });
+            juce::MidiBuffer midi;
 
+            for (int i = 0; i < 300; ++i)
+                midi.addEvent (hit (36), i);
+
+            rig.buffer.clear();
+            rig.plugin.processBlock (rig.buffer, midi);
             expectEquals (rig.plugin.engine.getNumPlayingVoices(), 64);
         }
 
