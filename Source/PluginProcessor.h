@@ -1,0 +1,59 @@
+#pragma once
+
+#include "DrumEngine.h"
+
+class BDrumpcProcessor final : public juce::AudioProcessor,
+                               private juce::Timer
+{
+public:
+    BDrumpcProcessor();
+    ~BDrumpcProcessor() override;
+
+    void prepareToPlay (double sampleRate, int maximumBlockSize) override;
+    void releaseResources() override {}
+    void reset() override;
+    bool isBusesLayoutSupported (const BusesLayout& layout) const override;
+    void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) override;
+    using AudioProcessor::processBlock;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override                                 { return true; }
+
+    const juce::String getName() const override                     { return "B-DRUMPC"; }
+    bool acceptsMidi() const override                               { return true; }
+    bool producesMidi() const override                              { return false; }
+    double getTailLengthSeconds() const override                    { return kit.getLongestSampleSeconds(); }
+
+    int getNumPrograms() override                                   { return 1; }
+    int getCurrentProgram() override                                { return 0; }
+    void setCurrentProgram (int) override                           {}
+    const juce::String getProgramName (int) override                { return {}; }
+    void changeProgramName (int, const juce::String&) override      {}
+
+    void getStateInformation (juce::MemoryBlock& destination) override;
+    void setStateInformation (const void* data, int size) override;
+
+    /** Returns an error message for the user, or an empty string. */
+    juce::String loadSample (int pad, const juce::File& file);
+
+    /** Tells the host that the project has unsaved changes. Call it after changing the kit. */
+    void kitChanged();
+
+    /** Goes up whenever a saved kit is restored, so that the editor knows when to refresh. */
+    int getRestoreCount() const                                     { return restoreCount.load(); }
+
+    Kit kit;
+    DrumEngine engine { kit };
+
+    // Kept here so that they survive closing and reopening the editor.
+    int selectedPad = 0;
+    int editorWidth = 0;
+
+private:
+    static BusesProperties makeBuses();
+    void timerCallback() override                                   { kit.releaseUnusedSamples(); }
+
+    std::atomic<int> restoreCount { 0 };
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BDrumpcProcessor)
+};

@@ -1,0 +1,45 @@
+name: Build
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac-intel:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure
+        run: cmake -S . -B build -G Xcode
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Collect the plug-in
+        run: |
+          mkdir dist
+          ditto build/BDRUMPC_artefacts/Release/VST3/B-DRUMPC.vst3 dist/B-DRUMPC.vst3
+          codesign --force --deep --sign - dist/B-DRUMPC.vst3
+          codesign --verify --deep --strict dist/B-DRUMPC.vst3
+          test "$(lipo -archs dist/B-DRUMPC.vst3/Contents/MacOS/B-DRUMPC)" = x86_64
+          ditto -c -k --keepParent dist/B-DRUMPC.vst3 B-DRUMPC-mac-intel.zip
+
+      - name: Validate the plug-in
+        run: |
+          curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
+          ditto -x -k pluginval.zip pluginval
+          pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate dist/B-DRUMPC.vst3
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: B-DRUMPC-mac-intel
+          path: B-DRUMPC-mac-intel.zip
+          if-no-files-found: error
