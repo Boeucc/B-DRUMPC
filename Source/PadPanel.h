@@ -4,7 +4,8 @@
 #include "Widgets.h"
 
 /** The panel on the right, with all the settings of the selected pad. */
-class PadPanel final : public juce::Component
+class PadPanel final : public juce::Component,
+                       private juce::Timer
 {
 public:
     static constexpr int width = 502, height = 952;
@@ -27,6 +28,8 @@ private:
     Pad& pad() const                { return processor.kit.pads[(size_t) processor.selectedPad]; }
     Lfo& lfo() const                { return pad().lfos[(size_t) processor.selectedLfo]; }
 
+    void timerCallback() override   { showModulation(); }
+    void showModulation();
     void addLabel (juce::Label&, const juce::String& text, float fontHeight,
                    juce::Justification = juce::Justification::centredLeft);
     void addSlider (juce::Slider&, const juce::String& title, double low, double high, double step);
@@ -37,6 +40,7 @@ private:
 
     BDrumpcProcessor& processor;
 
+    ChoiceRow playbackMode;
     juce::Label title, noteLabel, outputLabel, chokeLabel;
     juce::ComboBox noteBox, outputBox;
     FlatButton chokeButton;

@@ -52,6 +52,7 @@ namespace
 
 PadPanel::PadPanel (BDrumpcProcessor& p)
     : processor (p),
+      playbackMode ({ "ADSR", "Touch", "Loop", "One Shot" }, { "ADSR mode", "Touch mode", "Loop mode", "One Shot mode" }, 60, 4),
       chokeButton ("None", FlatButton::panelStyle(), bold (13.0f)),
       s950Button ("S950 on this pad", FlatButton::panelStyle(), bold (13.0f)),
       autoDButton ("Auto-D", FlatButton::panelStyle(), bold (13.0f)),
@@ -71,6 +72,9 @@ PadPanel::PadPanel (BDrumpcProcessor& p)
     //==============================================================================
     addLabel (title, {}, 22.0f);
     addLabel (noteLabel, "Note", 14.0f);
+
+    playbackMode.onChange = [this, edited] (int index) { pad().playbackMode = index; edited(); };
+    addAndMakeVisible (playbackMode);
     addLabel (outputLabel, "Output", 14.0f);
     addLabel (chokeLabel, "Choked by", 14.0f);
 
@@ -276,6 +280,7 @@ PadPanel::PadPanel (BDrumpcProcessor& p)
 
     addChildComponent (chokeList);      // last, so that it covers the rest
     setSize (width, height);
+    startTimerHz (60);
 }
 
 void PadPanel::addLabel (juce::Label& label, const juce::String& text, float fontHeight, juce::Justification justification)
@@ -358,6 +363,7 @@ void PadPanel::refresh()
     const auto sample = processor.kit.getSample (processor.selectedPad);
 
     title.setText (Kit::padName (processor.selectedPad) + " " + (sample != nullptr ? sample->name : juce::String ("Empty")), quietly);
+    playbackMode.setSelected (p.playbackMode);
     noteBox.setSelectedId (p.note + 1, quietly);
     outputBox.setSelectedId (p.output + 1, quietly);
     chokeButton.setButtonText (chokeText (p.chokedBy));
@@ -449,6 +455,45 @@ void PadPanel::refresh()
     intensity.setValueText (percentText (l.intensity));
 }
 
+void PadPanel::showModulation()
+{
+    auto& engine = processor.engine;
+    const auto& p = pad();
+    engine.watchPad (processor.selectedPad);
+
+    for (auto& [knob, target] : modulatedKnobs)
+    {
+        auto assigned = false;
+        auto intensities = 0.0f;
+
+        for (const auto& l : p.lfos)
+            if (l.target == target)
+            {
+                assigned = true;
+                intensities += l.intensity;
+            }
+
+        if (! assigned || ! knob->isEnabled())
+        {
+            knob->setModulation ({});
+            continue;
+        }
+
+        // Where the knob would be for a sum of the LFOs, worked out as in the engine.
+        const auto positionFor = [&slider = knob->slider, target = target, intensities] (float amount)
+        {
+            const auto change = target == Lfo::pitch  ? amount * Lfo::pitchDepth
+                              : target == Lfo::fine   ? amount * Lfo::fineDepth * 100.0f
+                              : target == Lfo::volume ? juce::Decibels::gainToDecibels (Lfo::tremolo (intensities, amount))
+                                                      : amount * Lfo::knobDepth;
+            return (float) slider.valueToProportionOfLength (juce::jlimit (slider.getMinimum(), slider.getMaximum(), slider.getValue() + change));
+        };
+
+        knob->setModulation (KnobCell::Modulation { positionFor (-intensities), positionFor (intensities),
+                                                    positionFor (engine.getWatchedModulation (target)) });
+    }
+}
+
 void PadPanel::paint (juce::Graphics& g)
 {
     g.setColour (Colours::panel);
@@ -461,7 +506,8 @@ void PadPanel::paint (juce::Graphics& g)
 
 void PadPanel::resized()
 {
-    title.setBounds (left, 14, contentWidth, 28);
+    title.setBounds (left, 14, contentWidth - playbackMode.getWidth() - 8, 28);
+    playbackMode.setTopLeftPosition (width - left - playbackMode.getWidth(), 14);
     noteLabel.setBounds (left, 50, 34, 28);
     noteBox.setBounds (54, 50, 80, 28);
     outputLabel.setBounds (146, 50, 46, 28);

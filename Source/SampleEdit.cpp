@@ -113,7 +113,6 @@ Playback Playback::make (const SampleEdit& edit, int playedLength)
     p.start = start;
     p.length = end - start;
     p.reverse = edit.reverse;
-    p.loop = edit.loop && loopEnd > loopStart;
     p.loopStart = edit.reverse ? end - loopEnd : loopStart - start;
     p.loopEnd = p.loopStart + loopEnd - loopStart;
     p.fadeIn = edit.fadeIn ? juce::jmin (convert (edit.fadeInLength), p.length) : 0;

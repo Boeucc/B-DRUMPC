@@ -5,15 +5,12 @@ namespace
     // The envelope, the LFOs and the filters are updated once for each chunk of this many samples.
     constexpr int chunkLength = 16;
 
-    /** Full intensity moves the pitch by an octave each way, and any other command by half its travel. */
-    constexpr float pitchDepth = 12.0f, fineDepth = 1.0f, knobDepth = 0.5f;
-
     float modulateTime (float seconds, float longest, float modulation)
     {
         if (juce::exactlyEqual (modulation, 0.0f))
             return seconds;
 
-        return Scale::knobToTime (juce::jlimit (0.0f, 1.0f, Scale::timeToKnob (seconds, longest) + modulation * knobDepth), longest);
+        return Scale::knobToTime (juce::jlimit (0.0f, 1.0f, Scale::timeToKnob (seconds, longest) + modulation * Lfo::knobDepth), longest);
     }
 }
 
@@ -27,6 +24,13 @@ void DrumEngine::prepare (double sampleRate)
 
     for (auto& voice : voices)
         voice.sample = nullptr;
+}
+
+void DrumEngine::watchPad (int pad)
+{
+    if (watchedPad.exchange (pad) != pad)
+        for (auto& value : watchedModulation)
+            value = 0.0f;
 }
 
 int DrumEngine::getNumPlayingVoices() const
@@ -64,7 +68,7 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
     if (const auto releases = pendingReleases.exchange (0))
         for (auto& voice : voices)
             if (voice.isPlaying() && voice.note == mouse && (releases & Kit::bit (voice.pad)) != 0)
-                voice.envelope.release();
+                endNote (voice);
 
     const auto channel = kit.midiChannel.load();
     int rendered = 0;
@@ -91,7 +95,7 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
             for (auto& voice : voices)
                 if (voice.isPlaying() && voice.note != mouse
                     && (message.isAllNotesOff() || voice.note == message.getNoteNumber()))
-                    voice.envelope.release();
+                    endNote (voice);
 
             continue;
         }
@@ -107,6 +111,11 @@ void DrumEngine::process (juce::AudioProcessor& processor, juce::AudioBuffer<flo
 
     render (rendered, numSamples - rendered);
     currentGains = targetGains;
+
+    const auto watched = getModulation (watchedPad, numSamples);
+
+    for (size_t i = 0; i < watched.size(); ++i)
+        watchedModulation[i] = watched[i];
 
     for (auto& phases : lfoPhases)
         for (auto& phase : phases)
@@ -258,9 +267,18 @@ void DrumEngine::startVoice (int pad, float velocity, int note)
     target->age = nextAge++;
     target->velocity = Dsp::velocityCurve (velocity, settings.velocityX, settings.velocityY);
     target->s950 = kit.usesS950 (pad);
+    target->mode = settings.playbackMode;
 
     if (settings.touch)
         target->touchAttack = settings.touchAttackMs * 0.001f * (1.0f - target->velocity);
+}
+
+void DrumEngine::endNote (Voice& voice)
+{
+    if (voice.mode == Pad::touchMode)
+        fadeOut (voice);
+    else if (voice.mode != Pad::oneShotMode)
+        voice.envelope.release();
 }
 
 void DrumEngine::stopVoices (uint64_t padMask)
@@ -300,7 +318,7 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
     const Dsp::Envelope::Settings adsr {
         modulateTime (pad.attack, Scale::maxAttack, modulation[Lfo::attack]) + voice.touchAttack,
         modulateTime (pad.decay, Scale::maxDecay, modulation[Lfo::decay]),
-        juce::jlimit (0.0f, 1.0f, pad.sustain + modulation[Lfo::sustain] * knobDepth),
+        juce::jlimit (0.0f, 1.0f, pad.sustain + modulation[Lfo::sustain] * Lfo::knobDepth),
         modulateTime (pad.release, Scale::maxRelease, modulation[Lfo::release])
     };
 
@@ -318,7 +336,7 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
         if (lfo.target == Lfo::volume)
             tremoloDepth += lfo.intensity;
 
-    const auto tremoloTarget = juce::jlimit (0.0f, 1.0f, 1.0f - 0.5f * (tremoloDepth - modulation[Lfo::volume]));
+    const auto tremoloTarget = Lfo::tremolo (tremoloDepth, modulation[Lfo::volume]);
     const auto tremoloBefore = voice.justStarted ? tremoloTarget : voice.tremolo;
     voice.tremolo = tremoloBefore + (tremoloTarget - tremoloBefore) * smoothing;
 
@@ -326,10 +344,10 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
     const auto gainAfter = voice.velocity * levelAfter * voice.tremolo;
 
     // Filter.
-    auto cutoffTarget = Scale::cutoffToKnob (pad.cutoff) + modulation[Lfo::cutoff] * knobDepth;
+    auto cutoffTarget = Scale::cutoffToKnob (pad.cutoff) + modulation[Lfo::cutoff] * Lfo::knobDepth;
 
     if (pad.velocityToFilter)
-        cutoffTarget -= (1.0f - voice.velocity) * knobDepth;
+        cutoffTarget -= (1.0f - voice.velocity) * Lfo::knobDepth;
 
     cutoffTarget = juce::jlimit (0.0f, 1.0f, cutoffTarget);
     voice.cutoffKnob += (cutoffTarget - voice.cutoffKnob) * smoothing;
@@ -338,7 +356,7 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
         voice.cutoffKnob = cutoffTarget;
 
     const auto cutoff = Scale::knobToCutoff (voice.cutoffKnob);
-    const auto resonance = juce::jlimit (0.0f, 1.0f, pad.resonance + modulation[Lfo::resonance] * knobDepth);
+    const auto resonance = juce::jlimit (0.0f, 1.0f, pad.resonance + modulation[Lfo::resonance] * Lfo::knobDepth);
     const auto type = static_cast<FilterType> (pad.filterType.load());
     const auto filterIsOpen = type == FilterType::lowPass && resonance <= 0.0f && voice.cutoffKnob >= 1.0f;
 
@@ -366,7 +384,7 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
 
     // Pitch.
     const auto ratio = Kit::pitchRatio ((float) pad.pitch + (float) pad.fine / 100.0f
-                                         + modulation[Lfo::pitch] * pitchDepth + modulation[Lfo::fine] * fineDepth);
+                                         + modulation[Lfo::pitch] * Lfo::pitchDepth + modulation[Lfo::fine] * Lfo::fineDepth);
     const auto increment = ratio * sourceRate / outputRate;
     const auto ticks = ratio * Dsp::S950Channel::rateForBandwidth (pad.bandwidth) / outputRate;
 

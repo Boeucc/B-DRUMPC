@@ -67,6 +67,15 @@ struct Lfo
 
     static constexpr int numRates = 9;                      // 1/64 to 4 bars
     static constexpr float minHz = 0.05f, maxHz = 20.0f;
+    static constexpr float pitchDepth = 12.0f, fineDepth = 1.0f;    // semitones each way at full intensity
+    static constexpr float knobDepth = 0.5f;                        // of the travel of the other commands, each way
+
+    /** The LFOs on the volume only turn the sound down, to silence at full intensity.
+        Takes the sum of their intensities and of their values, and returns a gain. */
+    static float tremolo (float totalIntensity, float modulation)
+    {
+        return juce::jlimit (0.0f, 1.0f, 1.0f - 0.5f * (totalIntensity - modulation));
+    }
 
     static juce::String targetName (int target);
     static juce::String rateName (int rate);
@@ -84,8 +93,14 @@ struct Pad
 {
     static constexpr int numLfos = 4;
 
+    /** When the note ends, ADSR fades with the release and Touch stops at once. Loop repeats the loop while
+        the note is held, then fades with the release. One Shot always plays the whole sample.
+        Saved as a number in the DAW project. */
+    enum PlaybackMode { adsrMode, touchMode, loopMode, oneShotMode, numPlaybackModes };
+
     std::atomic<float> volumeDb, pan;                       // pan: -1 left, +1 right
     std::atomic<bool> mute, solo;
+    std::atomic<int> playbackMode;                          // a PlaybackMode
     std::atomic<int> note, output;                          // output: index of the output bus
     std::atomic<uint64_t> chokedBy { 0 };                   // one bit for each pad that stops this one
 
@@ -118,6 +133,7 @@ struct Pad
         visitor ("solo", pad.solo, false);
         visitor ("note", pad.note, defaultNote, 0, 127);
         visitor ("output", pad.output, 0, 0, Outputs::total - 1);
+        visitor ("playbackMode", pad.playbackMode, (int) adsrMode, 0, numPlaybackModes - 1);
         visitor ("pitch", pad.pitch, 0, -24, 24);
         visitor ("fine", pad.fine, 0, -100, 100);
         visitor ("filterType", pad.filterType, 0, 0, 2);

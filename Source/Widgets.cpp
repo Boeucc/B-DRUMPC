@@ -41,14 +41,23 @@ BDrumpcLookAndFeel::BDrumpcLookAndFeel()
     setColour (juce::CaretComponent::caretColourId, Colours::text);
 }
 
+namespace
+{
+    struct KnobCircle { juce::Point<float> centre; float unit; };
+
+    /** The centre of a knob, and the size of its drawing: its radius is 20 units. */
+    KnobCircle knobCircle (juce::Rectangle<float> area)
+    {
+        const auto size = juce::jmin (area.getWidth(), area.getHeight());
+        const auto square = area.withSizeKeepingCentre (size, size);
+        return { { square.getCentreX(), square.getY() + 23.0f * size / 48.0f }, size / 48.0f };
+    }
+}
+
 void BDrumpcLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
                                            float startAngle, float endAngle, juce::Slider&)
 {
-    const auto area = juce::Rectangle<int> (x, y, width, height).toFloat();
-    const auto size = juce::jmin (area.getWidth(), area.getHeight());
-    const auto unit = size / 48.0f;
-    const auto circle = area.withSizeKeepingCentre (size, size);
-    const auto centre = juce::Point<float> (circle.getCentreX(), circle.getY() + 23.0f * unit);
+    const auto [centre, unit] = knobCircle (juce::Rectangle<int> (x, y, width, height).toFloat());
 
     g.setColour (Colours::knobEdge);
     g.fillEllipse (juce::Rectangle<float> (42.0f * unit, 42.0f * unit).withCentre (centre.translated (0.0f, 2.0f * unit)));
@@ -224,6 +233,34 @@ void KnobCell::setAssigned (int lfo, bool assigned)
 {
     if (auto* button = lfoButtons[lfo])
         button->setToggleState (assigned, juce::dontSendNotification);
+}
+
+void KnobCell::setModulation (std::optional<Modulation> newModulation)
+{
+    if (std::exchange (modulation, newModulation) != newModulation)
+        repaint (slider.getBounds());
+}
+
+void KnobCell::paintOverChildren (juce::Graphics& g)
+{
+    if (! modulation.has_value())
+        return;
+
+    const auto [centre, unit] = knobCircle (slider.getBounds().toFloat());
+    const auto range = slider.getRotaryParameters();
+
+    const auto draw = [&, centre = centre, unit = unit] (float radius, float from, float to, juce::Colour colour)
+    {
+        juce::Path arc;
+        arc.addCentredArc (centre.x, centre.y, radius * unit, radius * unit, 0.0f,
+                           juce::jmap (from, range.startAngleRadians, range.endAngleRadians),
+                           juce::jmap (to, range.startAngleRadians, range.endAngleRadians), true);
+        g.setColour (colour);
+        g.strokePath (arc, { 2.4f * unit, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
+    };
+
+    draw (21.7f, modulation->lowest, modulation->highest, Colours::accent);
+    draw (16.5f, (float) slider.valueToProportionOfLength (slider.getValue()), modulation->now, Colours::curve);
 }
 
 void KnobCell::resized()

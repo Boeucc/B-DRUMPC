@@ -94,11 +94,24 @@ public:
 
     void setValueText (const juce::String& text);
     void setAssigned (int lfo, bool assigned);
+
+    /** Positions of the knob from 0 to 1: the furthest that the LFOs reach, and where they are now. */
+    struct Modulation
+    {
+        float lowest, highest, now;
+        bool operator== (const Modulation&) const = default;
+    };
+
+    /** Shows the range as an arc around the knob, and the movement as an arc inside it. */
+    void setModulation (std::optional<Modulation>);
+
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
 
 private:
     juce::Label nameLabel, valueLabel;
     juce::OwnedArray<FlatButton> lfoButtons;
+    std::optional<Modulation> modulation;
 };
 
 /** The ADSR as a curve, with the longer attack of the lightest hit as a dashed line. */

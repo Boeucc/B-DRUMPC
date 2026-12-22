@@ -66,7 +66,7 @@ std::vector<WaveView::Grip> WaveView::getGrips() const
         { Handle::end, { toX (rightEnd()), 6.0f } }
     };
 
-    if (edit.loop)
+    if (playback.loop)
     {
         grips.push_back ({ Handle::loopStart, { toX (edit.reverse ? edit.loopEnd : edit.loopStart), middle } });
         grips.push_back ({ Handle::loopEnd, { toX (edit.reverse ? edit.loopStart : edit.loopEnd), middle } });
@@ -203,7 +203,7 @@ void WaveView::paint (juce::Graphics& g)
 
     const auto loopLeft = toX (edit.reverse ? edit.loopEnd : edit.loopStart), loopRight = toX (edit.reverse ? edit.loopStart : edit.loopEnd);
 
-    if (edit.loop)
+    if (playback.loop)
     {
         g.setColour (Colours::loopZone);
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (loopLeft, 0.0f, loopRight, bottom));
@@ -292,7 +292,7 @@ void WaveView::paint (juce::Graphics& g)
     g.setColour (Colours::lcdText);
 
     // Loop: an arrow for each direction in which it plays, and a grip on each side.
-    if (edit.loop)
+    if (playback.loop)
     {
         const auto drawArrow = [&g] (float from, float to, float y)
         {
@@ -448,7 +448,13 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
             change (edit);
         };
     };
-    addSwitch (loopButton, [] (SampleEdit& e) { e.loop = ! e.loop; });
+    // The same setting as in the panel on the right.
+    loopButton.onClick = [this]
+    {
+        auto& mode = processor.kit.pads[(size_t) processor.selectedPad].playbackMode;
+        mode = mode == Pad::loopMode ? Pad::adsrMode : Pad::loopMode;
+        onEdit();
+    };
     addSwitch (reverseButton, [] (SampleEdit& e) { e.reverse = ! e.reverse; });
     addSwitch (normalizeButton, [] (SampleEdit& e) { e.normalize = ! e.normalize; });
     addSwitch (fadeInButton, [] (SampleEdit& e) { e.setFadeIn (! e.fadeIn); });
@@ -655,7 +661,7 @@ void SampleDisplay::refresh()
     infoLabel.setText (draggedSlice >= 0 ? "Slice " + juce::String (draggedSlice + 1) + ": drop it on a pad"
                        : slicing         ? juce::String (numSlices) + (numSlices == 1 ? " slice" : " slices")
                                              + (numSlices == SampleEdit::maxSlices ? " (maximum)" : "")
-                       : edit.loop       ? juce::String (playback.alternate ? "S950 loop: forward and backward" : "Forward loop")
+                       : playback.loop   ? juce::String (playback.alternate ? "S950 loop: forward and backward" : "Forward loop")
                                          : juce::String(), quietly);
 
     const auto hasMessage = messageLabel.getText().isNotEmpty();
@@ -700,7 +706,7 @@ void SampleDisplay::refresh()
         button.setToggleState (on, quietly);
         enable (button, hasAudio);
     };
-    showSwitch (loopButton, edit.loop);
+    showSwitch (loopButton, playback.loop);
     showSwitch (reverseButton, edit.reverse);
     showSwitch (normalizeButton, edit.normalize);
     showSwitch (fadeInButton, edit.fadeIn);

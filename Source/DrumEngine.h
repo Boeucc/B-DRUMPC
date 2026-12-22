@@ -23,6 +23,12 @@ public:
 
     int getNumPlayingVoices() const;    // voices that are fading out are not counted
 
+    /** Chooses the pad whose LFOs can be followed in real time with getWatchedModulation. */
+    void watchPad (int pad);
+
+    /** What the LFOs of that pad on a target add up to now, from -1 to 1 at full intensity. */
+    float getWatchedModulation (Lfo::Target target) const   { return watchedModulation[(size_t) target]; }
+
 private:
     static constexpr int mouse = -1;    // used as the note of a voice that was started with the mouse
 
@@ -35,6 +41,7 @@ private:
         uint64_t age = 0;
         float velocity = 1.0f;          // after the velocity curve
         bool s950 = false;
+        int mode = Pad::adsrMode;       // a Pad::PlaybackMode
 
         double position = 0.0;          // in the sound, outside S950 mode
         Dsp::Envelope envelope;
@@ -84,6 +91,7 @@ private:
     Modulation getModulation (int pad, int position) const;
     void hitPads (uint64_t padMask, float velocity, int note);
     void startVoice (int pad, float velocity, int note);
+    void endNote (Voice&);
     void stopVoices (uint64_t padMask);
     void fadeOut (Voice& voice, double seconds = 0.003);
     void render (int start, int numSamples);
@@ -102,6 +110,8 @@ private:
     std::array<std::array<LfoPhase, Pad::numLfos>, Kit::numPads> lfoPhases;
     std::array<BusChannels, Outputs::total> buses;
 
+    std::atomic<int> watchedPad { 0 };
+    std::array<std::atomic<float>, Lfo::numTargets> watchedModulation {};
     std::atomic<uint64_t> pendingHits { 0 }, pendingReleases { 0 }, pendingStops { 0 };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (DrumEngine)

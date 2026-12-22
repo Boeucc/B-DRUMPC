@@ -87,7 +87,6 @@ namespace
     {
         visitor (ID::start, edit.start);
         visitor (ID::end, edit.end);
-        visitor (ID::loop, edit.loop);
         visitor (ID::loopStart, edit.loopStart);
         visitor (ID::loopEnd, edit.loopEnd);
         visitor (ID::reverse, edit.reverse);
@@ -414,6 +413,7 @@ Kit::Playable Kit::getPlayable (int pad) const
         result = { useStretched ? stretchedSamples[i] : samples[i], useStretched ? stretchedPlaybacks[i] : playbacks[i] };
     }
 
+    result.playback.loop = pads[i].playbackMode == Pad::loopMode && result.playback.loopEnd > result.playback.loopStart;
     result.playback.alternate = s950;
     return result;
 }
@@ -543,6 +543,10 @@ juce::String Kit::assignSlices (int sourcePad, const std::vector<SliceTarget>& t
                 Restore { settings } (name, setting, defaultAndLimits...);
         });
 
+        // A slice of a loop is played once.
+        if (pads[(size_t) targets[i].pad].playbackMode == Pad::loopMode)
+            pads[(size_t) targets[i].pad].playbackMode = Pad::adsrMode;
+
         auto sliceEdit = SampleEdit::whole (slices[i]->audio.getNumSamples());
         detect (sliceEdit, *slices[i], Detect::tempoAndCuts);
         setSample (targets[i].pad, slices[i], {}, sliceEdit);
@@ -596,12 +600,24 @@ double Kit::getTailSeconds() const
 
         if (const auto [sample, playback] = getPlayable (i); sample != nullptr)
         {
-            const auto changesWithLfo = std::any_of (pad.lfos.begin(), pad.lfos.end(), [] (auto& lfo)
-                                                     { return lfo.target == Lfo::release || lfo.target == Lfo::pitch
-                                                             || lfo.target == Lfo::fine; });
-            const auto length = playback.length / sample->sampleRate / pitchRatio ((float) pad.pitch + (float) pad.fine / 100.0f);
-            tail = juce::jmax (tail, changesWithLfo ? (double) Scale::maxRelease
-                                                    : playback.loop ? (double) pad.release : juce::jmin (length, (double) pad.release));
+            auto lowestPitch = (float) pad.pitch + (float) pad.fine / 100.0f;
+            auto release = (double) pad.release;
+
+            for (const auto& lfo : pad.lfos)
+            {
+                if (lfo.target == Lfo::pitch)
+                    lowestPitch -= lfo.intensity * Lfo::pitchDepth;
+                else if (lfo.target == Lfo::fine)
+                    lowestPitch -= lfo.intensity * Lfo::fineDepth;
+                else if (lfo.target == Lfo::release)
+                    release = Scale::maxRelease;
+            }
+
+            const auto length = playback.length / sample->sampleRate / pitchRatio (lowestPitch);
+            tail = juce::jmax (tail, pad.playbackMode == Pad::oneShotMode ? length
+                                     : pad.playbackMode == Pad::touchMode ? 0.0
+                                     : playback.loop                      ? release
+                                                                          : juce::jmin (length, release));
         }
     }
 
@@ -700,6 +716,10 @@ void Kit::fromValueTree (const juce::ValueTree& state)
             if (const auto saved = child.getChildWithName (ID::EDIT); saved.isValid())
             {
                 edit = restoreEdit (saved, length);
+
+                // The first version with a display saved the loop here.
+                if (static_cast<bool> (saved.getProperty (ID::loop, false)))
+                    pad.playbackMode = Pad::loopMode;
             }
             else if (length > 0)
             {

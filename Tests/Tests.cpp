@@ -267,7 +267,8 @@ public:
         {
             Rig rig;
             rig.plugin.loadSample (0, rampFile);
-            edit (rig, [] (auto& e) { e.moveStart (500); e.loop = true; e.moveLoopStart (1000); e.moveLoopEnd (2000); });
+            edit (rig, [] (auto& e) { e.moveStart (500); e.moveLoopStart (1000); e.moveLoopEnd (2000); });
+            rig.plugin.kit.pads[0].playbackMode = Pad::loopMode;
             auto x = play (rig, 200);
             expectAt (x, 1499, 0.1999f);
             expectAt (x, 1500, 0.1f);
@@ -310,6 +311,87 @@ public:
             expectAt (x, 4000, 0.1999f);
         }
 
+        beginTest ("Playback modes");
+        {
+            const auto shortFile = makeWav ("Tenth", { 0.5f }, 4800);     // 0.1 seconds
+            const auto run = [] (Rig& rig, int blocks) { for (int i = 0; i < blocks; ++i) rig.process(); };
+            const auto playing = [] (Rig& rig) { return rig.plugin.engine.getNumPlayingVoices(); };
+
+            for (const auto withMouse : { false, true })
+                for (int mode = 0; mode < Pad::numPlaybackModes; ++mode)
+                {
+                    Rig rig;
+                    auto& pad = rig.plugin.kit.pads[0];
+                    rig.plugin.loadSample (0, shortFile);
+                    expectEquals (pad.playbackMode.load(), (int) Pad::adsrMode);
+                    pad.playbackMode = mode;
+                    pad.release = 1.0f;
+
+                    const auto press = [&]
+                    {
+                        if (withMouse)
+                        {
+                            rig.plugin.engine.triggerPad (0);
+                            rig.process();
+                        }
+                        else
+                        {
+                            rig.process ({ { hit (36), 0 } });
+                        }
+                    };
+                    const auto letGo = [&]
+                    {
+                        if (withMouse)
+                        {
+                            rig.plugin.engine.releasePad (0);
+                            rig.process();
+                        }
+                        else
+                        {
+                            rig.process ({ { noteOff (36), 0 } });
+                        }
+                    };
+
+                    // Held for longer than the sample: only Loop goes on.
+                    press();
+                    run (rig, 30);
+                    expectEquals (playing (rig), mode == Pad::loopMode ? 1 : 0);
+                    letGo();
+                    run (rig, 120);
+                    expectEquals (playing (rig), 0);
+
+                    // Let go at once: Touch stops in 3 ms, One Shot stays at full level to the end.
+                    press();
+                    letGo();
+                    const auto last = rig.buffer.getSample (0, rig.buffer.getNumSamples() - 1);
+
+                    if (mode == Pad::touchMode)
+                        near (last, 0.0f);
+                    else if (mode == Pad::oneShotMode)
+                        near (last, 0.5f);
+                    else
+                        expect (last > 0.4f && last < 0.5f);
+
+                    run (rig, 5);
+
+                    if (mode == Pad::oneShotMode)
+                        near (rig.buffer.getSample (0, 0), 0.5f);
+
+                    run (rig, 6);
+                    expectEquals (playing (rig), mode == Pad::loopMode ? 1 : 0);
+                }
+
+            // A one shot is still stopped by All Sound Off, and by hitting it again.
+            Rig rig;
+            rig.plugin.loadSample (0, mono);
+            rig.plugin.kit.pads[0].playbackMode = Pad::oneShotMode;
+            rig.process ({ { hit (36), 0 } });
+            rig.process ({ { hit (36), 0 } });
+            expectEquals (playing (rig), 1);
+            rig.process ({ { juce::MidiMessage::allSoundOff (10), 0 } });
+            expectEquals (playing (rig), 0);
+        }
+
         beginTest ("Points stay inside their limits");
         {
             auto e = SampleEdit::whole (1000);
@@ -337,7 +419,7 @@ public:
                 for (auto* value : { &wild.start, &wild.end, &wild.loopStart, &wild.loopEnd, &wild.fadeInLength, &wild.fadeOutLength })
                     *value = random.nextInt ({ -300, 300 });
 
-                wild.loop = wild.fadeIn = wild.fadeOut = true;
+                wild.fadeIn = wild.fadeOut = true;
                 wild.reverse = random.nextBool();
                 wild.cuts = { random.nextInt (200), -5, random.nextInt (200) };
                 wild.sanitise();
@@ -427,13 +509,14 @@ public:
                 e.moveEnd (200000);
                 e.moveLoopStart (5000);
                 e.moveLoopEnd (90000);
-                e.loop = e.reverse = e.normalize = e.slice = true;
+                e.reverse = e.normalize = e.slice = true;
                 e.setFadeIn (true);
                 e.setFadeOut (true);
                 e.fadeOutLength = 777;
                 e.bpmFactor = 2.0f;
                 e.sensitivity = 85;
             }, Kit::Detect::tempoAndCuts);
+            rig.plugin.kit.pads[0].playbackMode = Pad::loopMode;
             edit (rig, [] (auto& e) { e.cuts[0] += 1234; e.cuts.pop_back(); });
 
             juce::MemoryBlock state;
@@ -448,8 +531,17 @@ public:
             tree.getChild (0).removeAllChildren (nullptr);
             second.plugin.kit.fromValueTree (tree);
             const auto e = second.plugin.kit.getEdit (0);
-            expect (e.start == 0 && e.end == e.length && ! e.loop && e.length > 0);
+            expect (e.start == 0 && e.end == e.length && e.length > 0);
             expectWithinAbsoluteError (e.bpm, 96.0, 0.05);
+
+            // The first version with a display saved the loop with the edit.
+            tree = rig.plugin.kit.toValueTree();
+            tree.getChild (0).removeProperty ("playbackMode", nullptr);
+            second.plugin.kit.fromValueTree (tree);
+            expectEquals (second.plugin.kit.pads[0].playbackMode.load(), (int) Pad::adsrMode);
+            tree.getChild (0).getChildWithName ("EDIT").setProperty ("loop", true, nullptr);
+            second.plugin.kit.fromValueTree (tree);
+            expectEquals (second.plugin.kit.pads[0].playbackMode.load(), (int) Pad::loopMode);
         }
 
         beginTest ("Slices on pads sound like the loop, with its settings");
@@ -538,7 +630,7 @@ public:
             rig.plugin.loadSample (1, mono);
             kit.pads[0].s950 = true;
             rig.plugin.applyStretch (0, { 150, 1000, true });
-            edit (rig, [] (auto& e) { e.loop = true; });
+            kit.pads[0].playbackMode = Pad::loopMode;
             rig.process ({ { hit (36), 0 }, { hit (37), 0 } });
             kit.pads[0].pitch = 5;
             kit.pads[0].note = 40;
@@ -1026,6 +1118,17 @@ public:
             playHead.quarters = 100.0;
             near (play (rig, 1)[400], 0.5f);
 
+            // The interface follows the LFOs of one pad: these blocks end in the low and in the high half of the square.
+            playHead.quarters = 0.125;
+            rig.process();
+            near (rig.plugin.engine.getWatchedModulation (Lfo::volume), -1.0f);
+            playHead.quarters = 100.0;
+            rig.process();
+            near (rig.plugin.engine.getWatchedModulation (Lfo::volume), 1.0f);
+            rig.plugin.engine.watchPad (1);
+            rig.process();
+            near (rig.plugin.engine.getWatchedModulation (Lfo::volume), 0.0f);
+
             lfo.sync = false;
             lfo.hz = 20.0f;         // 2400 samples
             lfo.intensity = 0.5f;
@@ -1219,7 +1322,7 @@ public:
                 Pad::visit (first.kit.pads[(size_t) i], 0, collect (a));
                 Pad::visit (second.kit.pads[(size_t) i], 0, collect (b));
                 expect (a == b);
-                expectEquals ((int) a.size(), 24 + 4 * 7);
+                expectEquals ((int) a.size(), 25 + 4 * 7);
             }
 
             expect (second.kit.s950OnAllPads);
@@ -1510,10 +1613,23 @@ public:
             plugin.kit.pads[2].lfos[0].target = Lfo::pitch;
             plugin.kit.pads[2].lfos[1].target = Lfo::cutoff;
             plugin.kit.pads[2].lfos[2].target = Lfo::fine;
+            plugin.kit.pads[2].lfos[3].target = Lfo::volume;
             plugin.selectedPad = 2;
             std::unique_ptr<juce::AudioProcessorEditor> editor (plugin.createEditor());
             expect (editor != nullptr);
             editor->setSize (1280, 1048);
+
+            // The arcs of the LFOs: the panel reads the engine 60 times a second.
+            juce::AudioBuffer<float> audio (plugin.getTotalNumOutputChannels(), blockSize);
+            juce::MidiBuffer noMidi;
+            plugin.prepareToPlay (rate, blockSize);
+
+            for (int i = 0; i < 12; ++i)
+            {
+                plugin.processBlock (audio, noMidi);
+                juce::Timer::callPendingTimersSynchronously();
+                juce::Thread::sleep (20);
+            }
 
             saveScreenshot (*editor, "pad");
         }

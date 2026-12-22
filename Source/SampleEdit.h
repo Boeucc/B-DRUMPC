@@ -15,8 +15,8 @@ struct SampleEdit
 
     int length = 0;                                     // of the whole sample
     int start = 0, end = 0;
-    bool loop = false, reverse = false, normalize = false, fadeIn = false, fadeOut = false;
-    int loopStart = 0, loopEnd = 0;
+    bool reverse = false, normalize = false, fadeIn = false, fadeOut = false;
+    int loopStart = 0, loopEnd = 0;                     // used while the pad is in Loop mode
     int fadeInLength = 0, fadeOutLength = 0;            // the fade-in is always where the sound starts
 
     bool slice = false;
@@ -51,7 +51,7 @@ struct SampleEdit
     juce::Range<int> getSlice (int index) const;
 };
 
-/** How a voice reads a sample: the edit of the pad, converted to positions counted from where the sound starts. */
+/** How a voice reads a sample: the mode and the edit of the pad, converted to positions counted from where the sound starts. */
 struct Playback
 {
     int start = 0, length = 0;          // the trimmed part of the sample
@@ -61,7 +61,7 @@ struct Playback
     bool alternate = false;             // the loop plays forwards and backwards, as on the S950
     float gain = 1.0f;
 
-    /** playedLength differs from the length in the edit when the sample is stretched. */
+    /** Without a loop. playedLength differs from the length in the edit when the sample is stretched. */
     static Playback make (const SampleEdit& edit, int playedLength);
 
     /** Converts a position in the original file to one in the sample that is played. */
