@@ -148,7 +148,7 @@ PadPanel::PadPanel (BDrumpcProcessor& p)
     pitch.slider.setDoubleClickReturnValue (true, 0.0);
     pitch.onChange = [this, edited] { pad().pitch = juce::roundToInt (pitch.slider.getValue()); edited(); };
 
-    addKnob (fine, Lfo::none);
+    addKnob (fine, Lfo::fine);
     fine.slider.setRange (-100.0, 100.0, 1.0);
     fine.slider.setDoubleClickReturnValue (true, 0.0);
     fine.onChange = [this, edited] { pad().fine = juce::roundToInt (fine.slider.getValue()); edited(); };

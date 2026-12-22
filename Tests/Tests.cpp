@@ -489,6 +489,32 @@ public:
             expectWithinAbsoluteError (frequencyOf (play (rig, 40), 480, 9600), 2000.0, 6.0);
         }
 
+        beginTest ("An LFO on Fine moves the pitch by 100 cents each way, and is saved");
+        {
+            // The two halves of a slow square wave.
+            for (const auto s950 : { false, true })
+            {
+                Rig rig;
+                rig.plugin.loadSample (0, middle);
+                auto& pad = rig.plugin.kit.pads[0];
+                pad.s950 = s950;
+                pad.lfos[0].target = Lfo::fine;
+                pad.lfos[0].wave = (int) Dsp::Wave::square;
+                pad.lfos[0].sync = false;
+                pad.lfos[0].hz = 2.0f;
+                pad.lfos[0].intensity = 1.0f;
+                const auto x = play (rig, 60);
+                expectWithinAbsoluteError (frequencyOf (x, 480, 9600), 1059.5, 5.0);
+                expectWithinAbsoluteError (frequencyOf (x, 12480, 9600), 943.9, 5.0);
+
+                juce::MemoryBlock state;
+                rig.plugin.getStateInformation (state);
+                BDrumpcProcessor restored;
+                restored.setStateInformation (state.getData(), (int) state.getSize());
+                expectEquals (restored.kit.pads[0].lfos[0].target.load(), (int) Lfo::fine);
+            }
+        }
+
         beginTest ("S950 mode: 12 bits, bandwidth, and the switch for all pads");
         {
             Rig rig;
@@ -872,6 +898,7 @@ public:
             plugin.kit.pads[2].sustain = 0.6f;
             plugin.kit.pads[2].lfos[0].target = Lfo::pitch;
             plugin.kit.pads[2].lfos[1].target = Lfo::cutoff;
+            plugin.kit.pads[2].lfos[2].target = Lfo::fine;
             plugin.selectedPad = 2;
             std::unique_ptr<juce::AudioProcessorEditor> editor (plugin.createEditor());
             expect (editor != nullptr);

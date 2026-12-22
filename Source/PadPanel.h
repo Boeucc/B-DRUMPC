@@ -51,7 +51,7 @@ private:
     bool stretchIsPoly = true;
 
     juce::Label soundTitle, filterTitle;
-    KnobCell pitch { "Pitch", true }, fine { "Fine", false }, volume { "Volume", true }, pan { "Pan", false };
+    KnobCell pitch { "Pitch", true }, fine { "Fine", true }, volume { "Volume", true }, pan { "Pan", false };
     ChoiceRow filterType;
     KnobCell cutoff { "Cutoff", true }, resonance { "Resonance", true };
 

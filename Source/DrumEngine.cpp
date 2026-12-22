@@ -6,7 +6,7 @@ namespace
     constexpr int chunkLength = 16;
 
     /** Full intensity moves the pitch by an octave each way, and any other command by half its travel. */
-    constexpr float pitchDepth = 12.0f, knobDepth = 0.5f;
+    constexpr float pitchDepth = 12.0f, fineDepth = 1.0f, knobDepth = 0.5f;
 
     float modulateTime (float seconds, float longest, float modulation)
     {
@@ -364,7 +364,8 @@ void DrumEngine::renderChunk (Voice& voice, int start, int numSamples)
                                                   outputRate, pad.touchSlope);
 
     // Pitch.
-    const auto ratio = Kit::pitchRatio ((float) pad.pitch + (float) pad.fine / 100.0f + modulation[Lfo::pitch] * pitchDepth);
+    const auto ratio = Kit::pitchRatio ((float) pad.pitch + (float) pad.fine / 100.0f
+                                         + modulation[Lfo::pitch] * pitchDepth + modulation[Lfo::fine] * fineDepth);
     const auto increment = ratio * sourceRate / outputRate;
     const auto ticks = ratio * Dsp::S950Channel::rateForBandwidth (pad.bandwidth) / outputRate;
 

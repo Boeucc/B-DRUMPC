@@ -49,7 +49,8 @@ enum class FilterType { lowPass, highPass, bandPass };
 
 struct Lfo
 {
-    enum Target { none, pitch, volume, cutoff, resonance, attack, decay, sustain, release, numTargets };
+    // Saved as a number in the DAW project: new targets go at the end.
+    enum Target { none, pitch, volume, cutoff, resonance, attack, decay, sustain, release, fine, numTargets };
 
     static constexpr int numRates = 9;                      // 1/64 to 4 bars
     static constexpr float minHz = 0.05f, maxHz = 20.0f;

@@ -75,7 +75,7 @@ juce::String Outputs::name (int output)
 juce::String Lfo::targetName (int target)
 {
     return juce::StringArray { "Unassigned", "Pitch", "Volume", "Cutoff", "Resonance",
-                               "Attack", "Decay", "Sustain", "Release" }[target];
+                               "Attack", "Decay", "Sustain", "Release", "Fine" }[target];
 }
 
 juce::String Lfo::rateName (int rate)
@@ -264,7 +264,8 @@ double Kit::getTailSeconds() const
         if (const auto sample = getSampleToPlay (i))
         {
             const auto changesWithLfo = std::any_of (pad.lfos.begin(), pad.lfos.end(), [] (auto& lfo)
-                                                     { return lfo.target == Lfo::release || lfo.target == Lfo::pitch; });
+                                                     { return lfo.target == Lfo::release || lfo.target == Lfo::pitch
+                                                             || lfo.target == Lfo::fine; });
             const auto length = sample->lengthInSeconds() / pitchRatio ((float) pad.pitch + (float) pad.fine / 100.0f);
             tail = juce::jmax (tail, changesWithLfo ? (double) Scale::maxRelease : juce::jmin (length, (double) pad.release));
         }
