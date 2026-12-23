@@ -1,0 +1,51 @@
+name: Repack
+
+# Makes the package again from a plug-in that has already been built, without compiling anything.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The run of Build that has the plug-in
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  repack:
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+          pattern: B-DRUMPC-*
+          merge-multiple: true
+          path: built
+
+      - name: Pack
+        run: |
+          ditto -x -k built/*.zip opened
+          plugin=$(find opened -maxdepth 2 -name B-DRUMPC.vst3)
+          version=$(plutil -extract CFBundleShortVersionString raw "$plugin/Contents/Info.plist")
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          mkdir "B-DRUMPC $version"
+          ditto "$plugin" "B-DRUMPC $version/B-DRUMPC.vst3"
+          ditto -c -k --keepParent "B-DRUMPC $version" "B-DRUMPC-$version-mac-intel.zip"
+
+      - name: Check the package
+        run: |
+          ditto -x -k "B-DRUMPC-$VERSION-mac-intel.zip" unpacked
+          test "$(ls unpacked)" = "B-DRUMPC $VERSION"
+          test "$(ls "unpacked/B-DRUMPC $VERSION")" = B-DRUMPC.vst3
+          codesign --verify --deep --strict "unpacked/B-DRUMPC $VERSION/B-DRUMPC.vst3"
+          diff -r opened/*/B-DRUMPC.vst3 "unpacked/B-DRUMPC $VERSION/B-DRUMPC.vst3"
+          ls -l "B-DRUMPC-$VERSION-mac-intel.zip" unpacked/*/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: B-DRUMPC-${{ env.VERSION }}-mac-intel
+          path: B-DRUMPC-${{ env.VERSION }}-mac-intel.zip
+          if-no-files-found: error
