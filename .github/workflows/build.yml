@@ -33,35 +33,35 @@ jobs:
           version=$(plutil -extract CFBundleShortVersionString raw dist/B-DRUMPC.vst3/Contents/Info.plist)
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
-          # The plug-in goes inside a folder. When the same name is already among the downloads, macOS adds
-          # a number at the end: "B-DRUMPC.vst3 2" would not be a plug-in any more, "B-DRUMPC 1.1 2" is fine.
+          # The file is named after the version. It goes inside a folder, because macOS adds a number at the end
+          # of a name that is already among the downloads: "B-DRUMPC 1.1.vst3 2" would not be a plug-in any more.
           mkdir "B-DRUMPC $version"
-          ditto dist/B-DRUMPC.vst3 "B-DRUMPC $version/B-DRUMPC.vst3"
-          ditto -c -k --keepParent "B-DRUMPC $version" B-DRUMPC-mac-intel.zip
+          ditto dist/B-DRUMPC.vst3 "B-DRUMPC $version/B-DRUMPC $version.vst3"
+          ditto -c -k --keepParent "B-DRUMPC $version" "B-DRUMPC-$version-mac-intel.zip"
 
       - name: Check the package
         run: |
           # Opened twice in the same place, as a second download would be.
           mkdir downloads
-          cp B-DRUMPC-mac-intel.zip downloads
+          cp "B-DRUMPC-$VERSION-mac-intel.zip" downloads
           for i in 1 2; do
-            open -W -g -a "Archive Utility" downloads/B-DRUMPC-mac-intel.zip || true
+            open -W -g -a "Archive Utility" "downloads/B-DRUMPC-$VERSION-mac-intel.zip" || true
             sleep 5
           done
           ls -1 downloads downloads/*/
-          ditto -x -k B-DRUMPC-mac-intel.zip unpacked
+          ditto -x -k "B-DRUMPC-$VERSION-mac-intel.zip" unpacked
           test "$(ls unpacked)" = "B-DRUMPC $VERSION"
-          test "$(ls "unpacked/B-DRUMPC $VERSION")" = B-DRUMPC.vst3
-          codesign --verify --deep --strict "unpacked/B-DRUMPC $VERSION/B-DRUMPC.vst3"
+          test "$(ls "unpacked/B-DRUMPC $VERSION")" = "B-DRUMPC $VERSION.vst3"
+          codesign --verify --deep --strict "unpacked/B-DRUMPC $VERSION/B-DRUMPC $VERSION.vst3"
 
       - name: Validate the plug-in
         run: |
           curl -fsSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/download/v1.0.4/pluginval_macOS.zip
           ditto -x -k pluginval.zip pluginval
-          pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate dist/B-DRUMPC.vst3
+          pluginval/pluginval.app/Contents/MacOS/pluginval --strictness-level 8 --validate "unpacked/B-DRUMPC $VERSION/B-DRUMPC $VERSION.vst3"
 
       - uses: actions/upload-artifact@v7
         with:
           name: B-DRUMPC-${{ env.VERSION }}-mac-intel
-          path: B-DRUMPC-mac-intel.zip
+          path: B-DRUMPC-${{ env.VERSION }}-mac-intel.zip
           if-no-files-found: error
