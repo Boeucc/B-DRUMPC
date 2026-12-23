@@ -744,13 +744,14 @@ public:
             expect (plugin.getDisplayColours().background == juce::Colours::black && plugin.getDisplayColours().waveform == juce::Colour (0xffffc928));
             expect (findChild<juce::TextEditor> (waveform)->getText() == "#FFC928");
 
-            // A code pasted into the field is used at once, and half a code is not.
+            // A code pasted into the field is used at once, and half a code is not. No messages are dispatched here,
+            // because the box closes by itself when the application is not in front, as when the tests run on a server.
             auto& field = *findChild<juce::TextEditor> (background);
-            field.setText ("#10204");
-            wait (50);
+            field.setText ("#10204", false);
+            field.onTextChange();
             expect (plugin.getDisplayColours().background == juce::Colours::black);
-            field.setText ("102040");
-            wait (50);
+            field.setText ("102040", false);
+            field.onTextChange();
             expect (plugin.getDisplayColours().background == navy);
             field.onReturnKey();
             expectEquals (field.getText(), juce::String ("#102040"));
@@ -790,7 +791,11 @@ public:
             plugin.setStateInformation (stream.getData(), (int) stream.getDataSize());
             expect (plugin.getDisplayColours() == original);
 
+            // The box may close before the editor does, or after it.
+            wait (400);
+            findButton (*editor, "Color")->onClick();
             editor.reset();
+            wait (400);
         }
 
         beginTest ("Mouse on the display");
