@@ -18,6 +18,16 @@ namespace Colours
                        loopZone   { 0xff7fb0ab }, zeroLine   { 0xff4d7375 };
 }
 
+/** The colours of the display. The user chooses the background and the waveform; the others go with the background. */
+struct LcdColours
+{
+    static LcdColours make (juce::Colour background, juce::Colour waveform);
+
+    juce::Colour background, waveform, text, line, error, waveArea, loopZone, zeroLine;
+
+    bool operator== (const LcdColours&) const = default;
+};
+
 juce::Font uiFont (float height, bool bold = false);
 juce::Font lcdFont (float height);
 juce::String dbText (float db);
@@ -49,8 +59,10 @@ public:
     /** Shows a second, smaller line under the text. */
     void setSubtitle (const juce::String& newSubtitle);
 
+    void setStyle (const Style& newStyle);
+
     static Style panelStyle();
-    static Style lcdStyle();
+    static Style lcdStyle (const LcdColours& colours);
     static Style padStyle (juce::Colour onColour);
 
 private:
@@ -90,7 +102,14 @@ public:
     std::function<void()> onChange;
     std::function<void (int)> onAssign;     // called with the index of the LFO
 
-    juce::Slider slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
+    /** A slider that can be drawn in another position than its value. */
+    struct Knob final : public juce::Slider
+    {
+        using Slider::Slider;
+        std::optional<float> shownPosition;     // 0 to 1
+    };
+
+    Knob slider { juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox };
 
     void setValueText (const juce::String& text);
     void setAssigned (int lfo, bool assigned);
@@ -102,7 +121,7 @@ public:
         bool operator== (const Modulation&) const = default;
     };
 
-    /** Shows the range as an arc around the knob, and the movement as an arc inside it. */
+    /** Shows the range as an arc around the knob, which turns to follow the movement. Its value stays the same. */
     void setModulation (std::optional<Modulation>);
 
     void paintOverChildren (juce::Graphics&) override;

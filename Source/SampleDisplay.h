@@ -19,6 +19,8 @@ public:
 
     void setContent (SampleData::Ptr playedSample, const Playback& playback, const SampleEdit& edit, int selectedCut);
 
+    void setColours (const LcdColours& newColours);
+
     /** position goes from 0, the start of the sample, to 1. */
     void setZoom (double zoom, double position);
 
@@ -54,6 +56,7 @@ private:
     SampleEdit edit;
     int selectedCut = -1;
     double zoom = 1.0, position = 0.0;
+    LcdColours colours {};
 
     Grip dragged;
     float grabOffset = 0.0f;
@@ -104,13 +107,19 @@ private:
     void assign (const std::vector<Kit::SliceTarget>& targets);
     juce::String describeAssign (const std::vector<Kit::SliceTarget>& targets, int numLeftOut) const;
 
+    void applyColours();
+    void showColours();
+
     BDrumpcProcessor& processor;
+    LcdColours colours { processor.getDisplayColours() };
 
     juce::Label nameLabel, bpmLabel, channelsLabel;
     FlatButton halveButton, doubleButton, clearButton, loadButton;
 
     WaveView wave;
     juce::Slider positionSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
+    juce::Label volumeLabel, volumeValue;
+    juce::Slider volumeSlider { juce::Slider::LinearHorizontal, juce::Slider::NoTextBox };
 
     juce::Label startLabel, endLabel, infoLabel, fromLabel, messageLabel;
     FlatButton assignButton;
@@ -118,7 +127,7 @@ private:
 
     FlatButton loopButton, reverseButton, normalizeButton, fadeInButton, fadeOutButton, sliceButton;
     juce::Label zoomLabel, zoomValue;
-    FlatButton zoomOutButton, zoomInButton;
+    FlatButton zoomOutButton, zoomInButton, colourButton;
 
     juce::OwnedArray<FlatButton> modeButtons;
     FlatButton deleteButton;

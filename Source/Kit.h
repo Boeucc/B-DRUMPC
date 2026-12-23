@@ -94,12 +94,13 @@ struct Pad
 {
     static constexpr int numLfos = 4, numSends = 3;
 
-    /** When the note ends, ADSR fades with the release and Touch stops at once. Loop repeats the loop while
-        the note is held, then fades with the release. One Shot always plays the whole sample.
+    /** When the note ends, ADSR fades with the release, while Touch and Loop stop at once. Loop repeats the
+        loop while the note is held. One Shot always plays the whole sample. Only ADSR uses the envelope.
         Saved as a number in the DAW project. */
     enum PlaybackMode { adsrMode, touchMode, loopMode, oneShotMode, numPlaybackModes };
 
     std::atomic<float> volumeDb, pan;                       // pan: -1 left, +1 right
+    std::atomic<float> sampleDb;                            // the level of the sample itself, set in the display
     std::atomic<bool> mute, solo;
     std::atomic<int> playbackMode;                          // a PlaybackMode
     std::atomic<int> note, output;                          // output: index of the output bus
@@ -131,6 +132,7 @@ struct Pad
     static void visit (Self& pad, int defaultNote, Visitor&& visitor)
     {
         visitor ("volumeDb", pad.volumeDb, 0.0f, -60.0f, 6.0f);
+        visitor ("sampleDb", pad.sampleDb, 0.0f, -60.0f, 6.0f);
         visitor ("pan", pad.pan, 0.0f, -1.0f, 1.0f);
         visitor ("mute", pad.mute, false);
         visitor ("solo", pad.solo, false);

@@ -503,8 +503,6 @@ void MainView::paint (juce::Graphics& g)
 
     g.setColour (Colours::bezel);
     g.fillRoundedRectangle (lcdBezel.toFloat(), 8.0f);
-    g.setColour (Colours::lcd);
-    g.fillRoundedRectangle (lcdArea.toFloat(), 4.0f);
     g.setColour (Colours::padTray);
     g.fillRoundedRectangle (padTray.toFloat(), 8.0f);
 }

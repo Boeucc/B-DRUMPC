@@ -146,7 +146,7 @@ void DrumEngine::updateTargetGains()
     {
         const auto& pad = kit.pads[i];
         const auto silent = pad.mute || (anySolo && ! pad.solo);
-        const auto gain = silent ? 0.0f : Kit::dbToGain (pad.volumeDb);
+        const auto gain = silent ? 0.0f : Kit::dbToGain (pad.volumeDb) * Kit::dbToGain (pad.sampleDb);
         const auto pan = pad.pan.load();
 
         // The pan is a balance: in the centre the sample plays unchanged.
@@ -280,10 +280,10 @@ void DrumEngine::startVoice (int pad, float velocity, int note)
 
 void DrumEngine::endNote (Voice& voice)
 {
-    if (voice.mode == Pad::touchMode)
-        fadeOut (voice);
-    else if (voice.mode != Pad::oneShotMode)
+    if (voice.mode == Pad::adsrMode)
         voice.envelope.release();
+    else if (voice.mode != Pad::oneShotMode)
+        fadeOut (voice);
 }
 
 void DrumEngine::stopVoices (uint64_t padMask)
@@ -319,8 +319,8 @@ void DrumEngine::renderChunk (Voice& voice, const EffectRack::Block& sends, int 
     const auto modulation = getModulation (voice.pad, start);
     const auto seconds = static_cast<float> (numSamples / outputRate);
 
-    // Envelope.
-    const Dsp::Envelope::Settings adsr {
+    // Envelope. Outside the ADSR mode only the longer attack of Drummer Touch is left.
+    const auto adsr = voice.mode != Pad::adsrMode ? Dsp::Envelope::Settings { voice.touchAttack, 0.0f, 1.0f, 0.0f } : Dsp::Envelope::Settings {
         modulateTime (pad.attack, Scale::maxAttack, modulation[Lfo::attack]) + voice.touchAttack,
         modulateTime (pad.decay, Scale::maxDecay, modulation[Lfo::decay]),
         juce::jlimit (0.0f, 1.0f, pad.sustain + modulation[Lfo::sustain] * Lfo::knobDepth),

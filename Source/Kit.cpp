@@ -339,6 +339,7 @@ juce::String Kit::loadSample (int pad, const juce::File& file)
         auto edit = SampleEdit::whole (sample->audio.getNumSamples());
         detect (edit, *sample, Detect::tempoAndCuts);
         setSample (pad, sample, {}, edit);
+        pads[(size_t) pad].sampleDb = 0.0f;     // like the edit, it belongs to the sample
     }
 
     return error;
@@ -615,9 +616,8 @@ double Kit::getTailSeconds() const
 
             const auto length = playback.length / sample->sampleRate / pitchRatio (lowestPitch);
             tail = juce::jmax (tail, pad.playbackMode == Pad::oneShotMode ? length
-                                     : pad.playbackMode == Pad::touchMode ? 0.0
-                                     : playback.loop                      ? release
-                                                                          : juce::jmin (length, release));
+                                     : pad.playbackMode == Pad::adsrMode  ? juce::jmin (length, release)
+                                                                          : 0.0);
         }
     }
 

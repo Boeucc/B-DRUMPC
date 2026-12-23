@@ -430,6 +430,9 @@ void PadPanel::refresh()
     release.setValueText (timeText (p.release));
     envelopeView.setSettings ({ p.attack, p.decay, p.sustain, p.release }, p.touch ? p.touchAttackMs * 0.001f : 0.0f);
 
+    for (auto* component : std::initializer_list<juce::Component*> { &adsrTitle, &envelopeView, &attack, &decay, &sustain, &release })
+        setActive (*component, p.playbackMode == Pad::adsrMode);
+
     for (auto& [knob, target] : modulatedKnobs)
         for (int i = 0; i < Pad::numLfos; ++i)
             knob->setAssigned (i, p.lfos[(size_t) i].target == target);

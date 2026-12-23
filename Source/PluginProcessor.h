@@ -1,6 +1,7 @@
 #pragma once
 
 #include "DrumEngine.h"
+#include "Widgets.h"
 
 class BDrumpcProcessor final : public juce::AudioProcessor,
                                private juce::Timer
@@ -62,6 +63,10 @@ public:
     /** Goes up whenever the whole kit is replaced, so that the editor knows when to refresh. */
     int getRestoreCount() const                                     { return restoreCount.load(); }
 
+    /** The colours of the display are the same for all pads. They are saved in the project, not in the presets. */
+    LcdColours getDisplayColours() const;
+    void setDisplayColours (juce::Colour background, juce::Colour waveform);
+
     Kit kit;
     EffectRack effects;
     DrumEngine engine { kit, effects };
@@ -80,6 +85,7 @@ private:
     void restoreState (const juce::ValueTree& state);
 
     std::atomic<int> restoreCount { 0 };
+    std::atomic<juce::uint32> displayBackground { Colours::lcd.getARGB() }, displayWaveform { Colours::lcdText.getARGB() };
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BDrumpcProcessor)
 };

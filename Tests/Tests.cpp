@@ -1,3 +1,4 @@
+#include "ColourPanel.h"
 #include "PluginEditor.h"
 
 #include <functional>
@@ -275,17 +276,11 @@ public:
             expectAt (x, 1500, 0.1f);
             expectAt (x, 100500, 0.1f);
 
-            // The note ends, and the loop goes on during the release.
-            rig.plugin.kit.pads[0].release = 0.1f;
-            expectWithinAbsoluteError (rig.plugin.getTailLengthSeconds(), 0.1, 1.0e-6);
+            // The note ends, and so does the loop: the release belongs to the ADSR mode.
+            rig.plugin.kit.pads[0].release = 1.0f;
+            expectWithinAbsoluteError (rig.plugin.getTailLengthSeconds(), 0.0, 1.0e-6);
             rig.process ({ { noteOff (36), 0 } });
-            expect (rig.total() > 0.05f);
-
-            for (int i = 0; i < 12; ++i)
-                rig.process();
-
             expectEquals (rig.plugin.engine.getNumPlayingVoices(), 0);
-            near (rig.total(), 0.0f);
 
             // Forwards and backwards: the value goes up and down without jumps.
             rig.plugin.kit.pads[0].s950 = true;
@@ -361,12 +356,12 @@ public:
                     run (rig, 120);
                     expectEquals (playing (rig), 0);
 
-                    // Let go at once: Touch stops in 3 ms, One Shot stays at full level to the end.
+                    // Let go at once: Touch and Loop stop in 3 ms, One Shot stays at full level to the end.
                     press();
                     letGo();
                     const auto last = rig.buffer.getSample (0, rig.buffer.getNumSamples() - 1);
 
-                    if (mode == Pad::touchMode)
+                    if (mode == Pad::touchMode || mode == Pad::loopMode)
                         near (last, 0.0f);
                     else if (mode == Pad::oneShotMode)
                         near (last, 0.5f);
@@ -379,7 +374,21 @@ public:
                         near (rig.buffer.getSample (0, 0), 0.5f);
 
                     run (rig, 6);
-                    expectEquals (playing (rig), mode == Pad::loopMode ? 1 : 0);
+                    expectEquals (playing (rig), 0);
+
+                    // Only the ADSR mode follows the envelope and its LFOs.
+                    pad.attack = 1.0f;
+                    pad.sustain = 0.0f;
+                    pad.lfos[0].target = Lfo::sustain;
+                    pad.lfos[0].intensity = 1.0f;
+                    press();
+                    run (rig, 2);
+                    const auto level = rig.buffer.getSample (0, 0);
+
+                    if (mode == Pad::adsrMode)
+                        expectLessThan (level, 0.1f);
+                    else
+                        near (level, 0.5f);
                 }
 
             // A one shot is still stopped by All Sound Off, and by hitting it again.
@@ -648,9 +657,11 @@ public:
             expect (kit.toValueTree().getChild (0).isEquivalentTo (fresh.kit.toValueTree().getChild (0)));
             expectEquals (kit.pads[1].pitch.load(), 3);
 
-            // A new sample keeps the settings of the pad.
+            // A new sample keeps the settings of the pad, except the volume in the display.
+            kit.pads[1].sampleDb = -20.0f;
             rig.plugin.loadSample (1, breakFile);
             expectEquals (kit.pads[1].pitch.load(), 3);
+            expectEquals (kit.pads[1].sampleDb.load(), 0.0f);
 
             // After Init the plug-in saves the same state as a new one.
             kit.masterDb = -10.0f;
@@ -699,6 +710,89 @@ public:
             expect (second.plugin.kit.toValueTree().isEquivalentTo (before));
         }
 
+        beginTest ("Colors of the display");
+        {
+            const juce::Colour orange (0xffff8000), navy (0xff102040);
+            expect (ColourPalette::parse (" #ff8000\n") == orange && ColourPalette::parse ("FF8000") == orange);
+
+            for (const auto* wrong : { "", "#", "#fff", "#ff80000", "#gg8000", "-f8000" })
+                expect (! ColourPalette::parse (wrong).has_value(), wrong);
+
+            BDrumpcProcessor plugin, second;
+            std::unique_ptr<juce::AudioProcessorEditor> editor (plugin.createEditor());
+            editor->setSize (1280, 1048);
+            const auto original = plugin.getDisplayColours();
+            const auto press = [&] (juce::Component& parent, const juce::String& text)
+            {
+                auto* button = findButton (parent, text);
+                expect (button != nullptr, text);
+
+                if (button != nullptr)
+                    button->onClick();
+            };
+
+            press (*editor, "Color");
+            auto* colourPanel = findChild<ColourPanel> (*editor);
+            expect (colourPanel != nullptr);
+            auto& background = *dynamic_cast<ColourPalette*> (colourPanel->getChildComponent (0));
+            auto& waveform = *dynamic_cast<ColourPalette*> (colourPanel->getChildComponent (1));
+
+            // A click on a palette changes its own colour only.
+            press (background, "#000000");
+            expect (plugin.getDisplayColours().background == juce::Colours::black && plugin.getDisplayColours().waveform == original.waveform);
+            press (waveform, "#FFC928");
+            expect (plugin.getDisplayColours().background == juce::Colours::black && plugin.getDisplayColours().waveform == juce::Colour (0xffffc928));
+            expect (findChild<juce::TextEditor> (waveform)->getText() == "#FFC928");
+
+            // A code pasted into the field is used at once, and half a code is not.
+            auto& field = *findChild<juce::TextEditor> (background);
+            field.setText ("#10204");
+            wait (50);
+            expect (plugin.getDisplayColours().background == juce::Colours::black);
+            field.setText ("102040");
+            wait (50);
+            expect (plugin.getDisplayColours().background == navy);
+            field.onReturnKey();
+            expectEquals (field.getText(), juce::String ("#102040"));
+
+            juce::SystemClipboard::copyTextToClipboard ("#ff8000");
+            press (waveform, "Paste");
+            expect (plugin.getDisplayColours().waveform == orange);
+            press (background, "Copy");
+            expectEquals (juce::SystemClipboard::getTextFromClipboard(), juce::String ("#102040"));
+            juce::SystemClipboard::copyTextToClipboard ("something else");
+            press (background, "Paste");
+            expect (plugin.getDisplayColours().background == navy);
+            plugin.loadSample (0, breakFile);
+            findChild<SampleDisplay> (*editor)->refresh();
+            saveScreenshot (*editor, "colors");
+
+            // Other pads show the same colours. The project keeps them, and a preset leaves them as they are.
+            const auto chosen = plugin.getDisplayColours();
+            plugin.selectedPad = 7;
+            expect (plugin.getDisplayColours() == chosen);
+            juce::MemoryBlock state;
+            plugin.getStateInformation (state);
+            second.setStateInformation (state.getData(), (int) state.getSize());
+            expect (second.getDisplayColours() == chosen);
+            const auto file = folder.getFile().getChildFile ("Colors.bdrumpc");
+            expect (BDrumpcProcessor().savePreset (file).isEmpty() && second.loadPreset (file).isEmpty());
+            expect (second.getDisplayColours() == chosen);
+
+            // Init, and projects of earlier versions, have the original ones.
+            second.init();
+            expect (second.getDisplayColours() == original);
+            auto old = juce::ValueTree::readFromData (state.getData(), state.getSize());
+            old.removeProperty ("displayBackground", nullptr);
+            old.removeProperty ("displayWaveform", nullptr);
+            juce::MemoryOutputStream stream;
+            old.writeToStream (stream);
+            plugin.setStateInformation (stream.getData(), (int) stream.getDataSize());
+            expect (plugin.getDisplayColours() == original);
+
+            editor.reset();
+        }
+
         beginTest ("Mouse on the display");
         {
             BDrumpcProcessor plugin;
@@ -736,6 +830,13 @@ public:
             drag (wave, { x (0), 65.0f }, wave, { x (total / 2), 65.0f });
             expectWithinAbsoluteError (plugin.kit.getEdit (0).loopStart, total / 2, 2);
             expectEquals (plugin.kit.getEdit (0).start, 0);
+
+            // The ADSR section works only in ADSR mode.
+            auto& envelope = *findChild<EnvelopeView> (*editor);
+            expect (! envelope.isEnabled());
+            click ("Loop");
+            expect (envelope.isEnabled());
+            click ("Loop");
 
             click ("Fade in");
             drag (wave, { x (total / 10), 5.0f }, wave, { x (total / 5), 5.0f });
@@ -809,6 +910,8 @@ public:
             drag (wave, inWave, wave, { 300.0f, 65.0f });
             click ("+");
             click ("+");
+            plugin.kit.pads[0].sampleDb = -9.0f;
+            display.refresh();
             saveScreenshot (*editor, "zoom");
         }
     }
@@ -1676,7 +1779,7 @@ public:
                 Pad::visit (first.kit.pads[(size_t) i], 0, collect (a));
                 Pad::visit (second.kit.pads[(size_t) i], 0, collect (b));
                 expect (a == b);
-                expectEquals ((int) a.size(), 25 + 3 + 4 * 7);
+                expectEquals ((int) a.size(), 26 + 3 + 4 * 7);
             }
 
             expect (second.kit.s950OnAllPads);
@@ -1761,6 +1864,18 @@ public:
             rig.process();
             near (rig.peak (0, 1), 0.0f);
             near (rig.peak (9), 0.5f);
+
+            // The volume of the sample adds to the volume of the pad, also while it plays, and is saved.
+            rig.plugin.kit.pads[1].volumeDb = -6.0f;
+            rig.plugin.kit.pads[1].sampleDb = -6.0f;
+            rig.process();
+            rig.process();
+            near (rig.peak (9), 0.5f * Kit::dbToGain (-12.0f));
+            juce::MemoryBlock state;
+            rig.plugin.getStateInformation (state);
+            BDrumpcProcessor second;
+            second.setStateInformation (state.getData(), (int) state.getSize());
+            expectEquals (second.kit.pads[1].sampleDb.load(), -6.0f);
         }
 
         beginTest ("Mute and solo");

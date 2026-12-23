@@ -3,6 +3,7 @@
 
 namespace
 {
+    const juce::Identifier backgroundId ("displayBackground"), waveformId ("displayWaveform");
     // The first bytes of a preset file, to recognise other files.
     const juce::String presetHeader ("B-DRUMPC preset 1\n");
 }
@@ -110,6 +111,7 @@ void BDrumpcProcessor::init()
     selectedLfo = 0;
     shownBank = 0;
     firstSlicePad = Kit::padsPerBank;
+    setDisplayColours (Colours::lcd, Colours::lcdText);
     ++restoreCount;
     kitChanged();
 }
@@ -220,6 +222,17 @@ juce::String BDrumpcProcessor::assignSlices (int sourcePad, const std::vector<Ki
     return error;
 }
 
+LcdColours BDrumpcProcessor::getDisplayColours() const
+{
+    return LcdColours::make (juce::Colour (displayBackground), juce::Colour (displayWaveform));
+}
+
+void BDrumpcProcessor::setDisplayColours (juce::Colour background, juce::Colour waveform)
+{
+    displayBackground = background.withAlpha (1.0f).getARGB();
+    displayWaveform = waveform.withAlpha (1.0f).getARGB();
+}
+
 void BDrumpcProcessor::kitChanged()
 {
     updateHostDisplay (ChangeDetails{}.withNonParameterStateChanged (true));
@@ -228,15 +241,23 @@ void BDrumpcProcessor::kitChanged()
 void BDrumpcProcessor::getStateInformation (juce::MemoryBlock& destination)
 {
     juce::MemoryOutputStream stream (destination, false);
-    makeState().writeToStream (stream);
+    auto state = makeState();
+    state.setProperty (backgroundId, juce::Colour (displayBackground).toString(), nullptr);
+    state.setProperty (waveformId, juce::Colour (displayWaveform).toString(), nullptr);
+    state.writeToStream (stream);
 }
 
 void BDrumpcProcessor::setStateInformation (const void* data, int size)
 {
     const auto state = juce::ValueTree::readFromData (data, static_cast<size_t> (size));
 
-    if (kit.canRestore (state))
-        restoreState (state);
+    if (! kit.canRestore (state))
+        return;
+
+    // Projects saved before version 1.2 have the original colours.
+    setDisplayColours (juce::Colour::fromString (state.getProperty (backgroundId, Colours::lcd.toString()).toString()),
+                       juce::Colour::fromString (state.getProperty (waveformId, Colours::lcdText.toString()).toString()));
+    restoreState (state);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

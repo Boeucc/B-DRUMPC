@@ -1,5 +1,22 @@
 #include "Widgets.h"
 
+LcdColours LcdColours::make (juce::Colour background, juce::Colour waveform)
+{
+    if (background == Colours::lcd)
+        return { background, waveform, Colours::lcdText, Colours::lcdLine, Colours::lcdError, Colours::wave, Colours::loopZone, Colours::zeroLine };
+
+    // The text stays readable on any background.
+    const auto isDark = background.getPerceivedBrightness() < 0.5f;
+    const auto text = isDark ? juce::Colour (0xffeaf3f1) : Colours::lcdText;
+
+    return { background, waveform, text,
+             text.interpolatedWith (background, 0.2f),
+             isDark ? juce::Colour (0xffff8a80) : Colours::lcdError,
+             background.interpolatedWith (text, 0.09f),
+             background.interpolatedWith (text, 0.3f),
+             background.interpolatedWith (text, 0.6f) };
+}
+
 juce::Font uiFont (float height, bool bold)
 {
     return juce::Font (juce::FontOptions ("Arial Narrow", height * 1.15f, bold ? juce::Font::bold : juce::Font::plain));
@@ -55,8 +72,11 @@ namespace
 }
 
 void BDrumpcLookAndFeel::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height, float position,
-                                           float startAngle, float endAngle, juce::Slider&)
+                                           float startAngle, float endAngle, juce::Slider& slider)
 {
+    if (const auto* knob = dynamic_cast<const KnobCell::Knob*> (&slider))
+        position = knob->shownPosition.value_or (position);
+
     const auto [centre, unit] = knobCircle (juce::Rectangle<int> (x, y, width, height).toFloat());
 
     g.setColour (Colours::knobEdge);
@@ -111,9 +131,15 @@ FlatButton::Style FlatButton::panelStyle()
     return { Colours::button, Colours::border, Colours::text, Colours::accent, Colours::accentEdge, juce::Colours::white };
 }
 
-FlatButton::Style FlatButton::lcdStyle()
+FlatButton::Style FlatButton::lcdStyle (const LcdColours& colours)
 {
-    return { juce::Colours::transparentBlack, Colours::lcdLine, Colours::lcdText, Colours::lcdText, Colours::lcdLine, Colours::lcd };
+    return { juce::Colours::transparentBlack, colours.line, colours.text, colours.text, colours.line, colours.background };
+}
+
+void FlatButton::setStyle (const Style& newStyle)
+{
+    style = newStyle;
+    repaint();
 }
 
 FlatButton::Style FlatButton::padStyle (juce::Colour onColour)
@@ -237,8 +263,11 @@ void KnobCell::setAssigned (int lfo, bool assigned)
 
 void KnobCell::setModulation (std::optional<Modulation> newModulation)
 {
-    if (std::exchange (modulation, newModulation) != newModulation)
-        repaint (slider.getBounds());
+    if (std::exchange (modulation, newModulation) == newModulation)
+        return;
+
+    slider.shownPosition = modulation.has_value() ? std::optional (modulation->now) : std::nullopt;
+    repaint (slider.getBounds());
 }
 
 void KnobCell::paintOverChildren (juce::Graphics& g)
@@ -248,19 +277,14 @@ void KnobCell::paintOverChildren (juce::Graphics& g)
 
     const auto [centre, unit] = knobCircle (slider.getBounds().toFloat());
     const auto range = slider.getRotaryParameters();
+    const auto radius = 21.7f * unit;
 
-    const auto draw = [&, centre = centre, unit = unit] (float radius, float from, float to, juce::Colour colour)
-    {
-        juce::Path arc;
-        arc.addCentredArc (centre.x, centre.y, radius * unit, radius * unit, 0.0f,
-                           juce::jmap (from, range.startAngleRadians, range.endAngleRadians),
-                           juce::jmap (to, range.startAngleRadians, range.endAngleRadians), true);
-        g.setColour (colour);
-        g.strokePath (arc, { 2.4f * unit, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
-    };
-
-    draw (21.7f, modulation->lowest, modulation->highest, Colours::accent);
-    draw (16.5f, (float) slider.valueToProportionOfLength (slider.getValue()), modulation->now, Colours::curve);
+    juce::Path arc;
+    arc.addCentredArc (centre.x, centre.y, radius, radius, 0.0f,
+                       juce::jmap (modulation->lowest, range.startAngleRadians, range.endAngleRadians),
+                       juce::jmap (modulation->highest, range.startAngleRadians, range.endAngleRadians), true);
+    g.setColour (Colours::accent);
+    g.strokePath (arc, { 2.4f * unit, juce::PathStrokeType::curved, juce::PathStrokeType::rounded });
 }
 
 void KnobCell::resized()

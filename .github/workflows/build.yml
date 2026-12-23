@@ -37,6 +37,7 @@ jobs:
           # of a name that is already among the downloads: "B-DRUMPC.vst3 2" would not be a plug-in any more.
           mkdir "B-DRUMPC $version"
           ditto dist/B-DRUMPC.vst3 "B-DRUMPC $version/B-DRUMPC.vst3"
+          cp Aggiornamenti.txt "B-DRUMPC $version"
           ditto -c -k --keepParent "B-DRUMPC $version" "B-DRUMPC-$version-mac-intel.zip"
 
       - name: Check the package
@@ -51,7 +52,8 @@ jobs:
           ls -1 downloads downloads/*/
           ditto -x -k "B-DRUMPC-$VERSION-mac-intel.zip" unpacked
           test "$(ls unpacked)" = "B-DRUMPC $VERSION"
-          test "$(ls "unpacked/B-DRUMPC $VERSION")" = B-DRUMPC.vst3
+          test "$(ls "unpacked/B-DRUMPC $VERSION")" = "$(printf 'Aggiornamenti.txt\nB-DRUMPC.vst3')"
+          grep -q "Versione $VERSION\$" "unpacked/B-DRUMPC $VERSION/Aggiornamenti.txt"
           codesign --verify --deep --strict "unpacked/B-DRUMPC $VERSION/B-DRUMPC.vst3"
 
       - name: Validate the plug-in

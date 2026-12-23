@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_ARCHITECTURES "x86_64" CACHE STRING "")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.5" CACHE STRING "")
 
-project(B-DRUMPC VERSION 1.1 LANGUAGES C CXX)
+project(B-DRUMPC VERSION 1.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -29,6 +29,7 @@ set(BDRUMPC_SOURCES
     Source/PluginEditor.cpp
     Source/PluginProcessor.cpp
     Source/SampleAnalysis.cpp
+    Source/ColourPanel.cpp
     Source/SampleDisplay.cpp
     Source/SampleEdit.cpp
     Source/TimeStretch.cpp

@@ -1,0 +1,10 @@
+﻿B-DRUMPC - Aggiornamenti
+
+Versione 1.2
+
+- ADSR: la sezione ADSR è attiva solo in modalità ADSR. Negli altri modi è spenta e non agisce sul suono.
+- Loop: quando rilasci il pad il suono si ferma subito.
+- LFO: tolta la riga arancione dentro il knob. Ora è il knob che si muove con l'LFO; l'arco esterno mostra ancora il range massimo.
+- Display, Volume: nuovo volume del solo campione, separato dal volume del pad. L'altezza dell'onda lo segue. Quando carichi un altro campione torna a 0 dB.
+- Display, Color: due palette, una per lo sfondo e una per l'onda, con 16 colori ciascuna. Il codice hex si vede, si copia (Copy) e si incolla (Paste).
+- I colori valgono per tutti i pad e si salvano nel progetto della DAW, non nei preset. Init rimette quelli originali.

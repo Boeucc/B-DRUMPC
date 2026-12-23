@@ -17,6 +17,8 @@ jobs:
     runs-on: macos-15-intel
     timeout-minutes: 10
     steps:
+      - uses: actions/checkout@v7
+
       - uses: actions/download-artifact@v7
         with:
           run-id: ${{ inputs.run }}
@@ -33,13 +35,15 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           mkdir "B-DRUMPC $version"
           ditto "$plugin" "B-DRUMPC $version/B-DRUMPC.vst3"
+          cp Aggiornamenti.txt "B-DRUMPC $version"
           ditto -c -k --keepParent "B-DRUMPC $version" "B-DRUMPC-$version-mac-intel.zip"
 
       - name: Check the package
         run: |
           ditto -x -k "B-DRUMPC-$VERSION-mac-intel.zip" unpacked
           test "$(ls unpacked)" = "B-DRUMPC $VERSION"
-          test "$(ls "unpacked/B-DRUMPC $VERSION")" = B-DRUMPC.vst3
+          test "$(ls "unpacked/B-DRUMPC $VERSION")" = "$(printf 'Aggiornamenti.txt\nB-DRUMPC.vst3')"
+          grep -q "Versione $VERSION\$" "unpacked/B-DRUMPC $VERSION/Aggiornamenti.txt"
           codesign --verify --deep --strict "unpacked/B-DRUMPC $VERSION/B-DRUMPC.vst3"
           diff -r opened/*/B-DRUMPC.vst3 "unpacked/B-DRUMPC $VERSION/B-DRUMPC.vst3"
           ls -l "B-DRUMPC-$VERSION-mac-intel.zip" unpacked/*/

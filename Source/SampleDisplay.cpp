@@ -1,4 +1,5 @@
 #include "SampleDisplay.h"
+#include "ColourPanel.h"
 
 namespace
 {
@@ -32,6 +33,12 @@ void WaveView::setContent (SampleData::Ptr playedSample, const Playback& newPlay
     playback = newPlayback;
     edit = newEdit;
     selectedCut = newSelectedCut;
+    repaint();
+}
+
+void WaveView::setColours (const LcdColours& newColours)
+{
+    colours = newColours;
     repaint();
 }
 
@@ -194,7 +201,7 @@ void WaveView::mouseMove (const juce::MouseEvent& event)
 
 void WaveView::paint (juce::Graphics& g)
 {
-    g.fillAll (Colours::wave);
+    g.fillAll (colours.waveArea);
 
     const auto drawLine = [&g] (float x, float thickness)
     {
@@ -205,11 +212,11 @@ void WaveView::paint (juce::Graphics& g)
 
     if (playback.loop)
     {
-        g.setColour (Colours::loopZone);
+        g.setColour (colours.loopZone);
         g.fillRect (juce::Rectangle<float>::leftTopRightBottom (loopLeft, 0.0f, loopRight, bottom));
     }
 
-    g.setColour (Colours::zeroLine);
+    g.setColour (colours.zeroLine);
     g.fillRect (0.0f, middle - 0.5f, (float) width, 1.0f);
 
     if (sample == nullptr || edit.length == 0)
@@ -241,15 +248,15 @@ void WaveView::paint (juce::Graphics& g)
         list.addWithoutMerging ({ x, middle - high * scale - 0.5f, 0.5f, (high - low) * scale + 1.0f });
     }
 
-    g.setColour (Colours::lcdText.withAlpha (0.3f));
+    g.setColour (colours.waveform.withAlpha (0.3f));
     g.fillRectList (outside);
-    g.setColour (Colours::lcdText);
+    g.setColour (colours.waveform);
     g.fillRectList (inside);
 
     // Slices.
     if (edit.slice)
     {
-        g.setColour (Colours::lcdError);
+        g.setColour (colours.error);
 
         for (int i = 0; i < (int) edit.cuts.size(); ++i)
         {
@@ -274,13 +281,13 @@ void WaveView::paint (juce::Graphics& g)
         {
             const auto slice = edit.getSlice (draggedSlice);
             const auto a = toX (slice.getStart()), b = toX (slice.getEnd());
-            g.setColour (Colours::lcdError.withAlpha (0.28f));
+            g.setColour (colours.error.withAlpha (0.28f));
             g.fillRect (juce::Rectangle<float>::leftTopRightBottom (juce::jmin (a, b), 0.0f, juce::jmax (a, b), bottom));
         }
     }
 
     // Fades.
-    g.setColour (Colours::lcdError);
+    g.setColour (colours.error);
 
     for (const auto& grip : getGrips())
         if (grip.handle == Handle::fadeIn || grip.handle == Handle::fadeOut)
@@ -289,7 +296,7 @@ void WaveView::paint (juce::Graphics& g)
             g.fillEllipse (juce::Rectangle<float> (9.0f, 9.0f).withCentre (grip.position));
         }
 
-    g.setColour (Colours::lcdText);
+    g.setColour (colours.text);
 
     // Loop: an arrow for each direction in which it plays, and a grip on each side.
     if (playback.loop)
@@ -331,22 +338,23 @@ void WaveView::paint (juce::Graphics& g)
 //==============================================================================
 SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     : processor (p),
-      halveButton (":2", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      doubleButton ("x2", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      clearButton ("Clear pad", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      loadButton ("Load sample", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      assignButton ("Assign to pads", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      loopButton ("Loop", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      reverseButton ("Reverse", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      normalizeButton ("Normalize", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      fadeInButton ("Fade in", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      fadeOutButton ("Fade out", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      sliceButton ("Slice", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      zoomOutButton ("-", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      zoomInButton ("+", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      deleteButton ("Delete", FlatButton::lcdStyle(), lcdFont (14.0f)),
-      yesButton ({}, FlatButton::lcdStyle(), lcdFont (14.0f)),
-      cancelButton ("Cancel", FlatButton::lcdStyle(), lcdFont (14.0f))
+      halveButton (":2", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      doubleButton ("x2", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      clearButton ("Clear pad", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      loadButton ("Load sample", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      assignButton ("Assign to pads", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      loopButton ("Loop", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      reverseButton ("Reverse", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      normalizeButton ("Normalize", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      fadeInButton ("Fade in", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      fadeOutButton ("Fade out", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      sliceButton ("Slice", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      zoomOutButton ("-", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      zoomInButton ("+", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      colourButton ("Color", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      deleteButton ("Delete", FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      yesButton ({}, FlatButton::lcdStyle (colours), lcdFont (14.0f)),
+      cancelButton ("Cancel", FlatButton::lcdStyle (colours), lcdFont (14.0f))
 {
     const auto addLabel = [this] (juce::Label& label, const juce::String& text, float fontHeight, juce::Justification justification)
     {
@@ -356,7 +364,6 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
         label.setBorderSize ({});
         label.setInterceptsMouseClicks (false, false);
         label.setMinimumHorizontalScale (0.75f);
-        label.setColour (juce::Label::textColourId, Colours::lcdText);
         addAndMakeVisible (label);
     };
 
@@ -364,6 +371,8 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     addLabel (nameLabel, {}, 18.0f, Justify::centredLeft);
     addLabel (bpmLabel, {}, 18.0f, Justify::centredRight);
     addLabel (channelsLabel, {}, 14.0f, Justify::centredRight);
+    addLabel (volumeLabel, "Volume", 14.0f, Justify::centredRight);
+    addLabel (volumeValue, {}, 14.0f, Justify::centredRight);
     addLabel (startLabel, {}, 14.0f, Justify::centredLeft);
     addLabel (endLabel, {}, 14.0f, Justify::centredRight);
     addLabel (infoLabel, {}, 14.0f, Justify::centred);
@@ -374,11 +383,10 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     addLabel (sensitivityLabel, "Sensitivity", 14.0f, Justify::centredRight);
     addLabel (sensitivityValue, {}, 14.0f, Justify::centredRight);
     addLabel (questionLabel, {}, 14.0f, Justify::centredLeft);
-    messageLabel.setColour (juce::Label::textColourId, Colours::lcdError);
 
     for (auto* button : { &halveButton, &doubleButton, &clearButton, &loadButton, &assignButton, &loopButton, &reverseButton, &normalizeButton,
-                          &fadeInButton, &fadeOutButton, &sliceButton, &zoomOutButton, &zoomInButton, &deleteButton,
-                          &yesButton, &cancelButton })
+                          &fadeInButton, &fadeOutButton, &sliceButton, &zoomOutButton, &zoomInButton, &colourButton,
+                          &deleteButton, &yesButton, &cancelButton })
         addAndMakeVisible (button);
 
     halveButton.setTitle ("Halve BPM");
@@ -387,6 +395,8 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     zoomInButton.setTitle ("Zoom in");
     deleteButton.setTitle ("Delete the selected cut");
 
+    colourButton.setTitle ("Colors of the display");
+    colourButton.onClick = [this] { showColours(); };
     loadButton.onClick = [this] { onLoad(); };
     clearButton.onClick = [this] { onClear (clearButton); };
 
@@ -428,15 +438,20 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     positionSlider.onValueChange = [this] { wave.setZoom (zoom, positionSlider.getValue()); };
     addAndMakeVisible (positionSlider);
 
+    // The level of the sample alone. The volume of the pad is in the panel on the right.
+    volumeSlider.setRange (Kit::minDb, Kit::maxDb, 0.1);
+    volumeSlider.setSkewFactorFromMidPoint (-12.0);
+    volumeSlider.setDoubleClickReturnValue (true, 0.0);
+    volumeSlider.setTitle ("Sample volume");
+    volumeSlider.onValueChange = [this]
+    {
+        processor.kit.pads[(size_t) processor.selectedPad].sampleDb = (float) volumeSlider.getValue();
+        onEdit();
+    };
+    addAndMakeVisible (volumeSlider);
+
     zoomOutButton.onClick = [this] { setZoom (zoom / 2.0); };
     zoomInButton.onClick = [this] { setZoom (zoom * 2.0); };
-
-    for (auto* slider : { &positionSlider, &sensitivitySlider })
-    {
-        slider->setColour (juce::Slider::trackColourId, Colours::lcdText);
-        slider->setColour (juce::Slider::thumbColourId, Colours::lcdText);
-        slider->setColour (juce::Slider::backgroundColourId, Colours::zeroLine);
-    }
 
     //==============================================================================
     const auto addSwitch = [this] (FlatButton& button, auto toggle)
@@ -463,7 +478,7 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
 
     for (int i = 0; i < SampleEdit::numSliceModes; ++i)
     {
-        auto* button = modeButtons.add (new FlatButton (modeNames()[i], FlatButton::lcdStyle(), lcdFont (14.0f)));
+        auto* button = modeButtons.add (new FlatButton (modeNames()[i], FlatButton::lcdStyle (colours), lcdFont (14.0f)));
         button->setTitle (i == 0 ? "Slice on transients" : "Slice on a grid of " + modeNames()[i]);
         button->onClick = [this, i]
         {
@@ -503,8 +518,6 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
 
     fromBox.setTitle ("First pad for the slices");
     fromBox.setColour (juce::ComboBox::backgroundColourId, juce::Colours::transparentBlack);
-    fromBox.setColour (juce::ComboBox::outlineColourId, Colours::lcdLine);
-    fromBox.setColour (juce::ComboBox::textColourId, Colours::lcdText);
     fromBox.onChange = [this]
     {
         processor.firstSlicePad = fromBox.getSelectedId() - 1;
@@ -534,7 +547,53 @@ SampleDisplay::SampleDisplay (BDrumpcProcessor& p)
     yesButton.setToggleState (true, juce::dontSendNotification);
 
     setSize (width, height);
+    applyColours();
     reset();
+}
+
+void SampleDisplay::applyColours()
+{
+    wave.setColours (colours);
+
+    for (auto* child : getChildren())
+    {
+        if (auto* button = dynamic_cast<FlatButton*> (child))
+            button->setStyle (FlatButton::lcdStyle (colours));
+        else if (auto* label = dynamic_cast<juce::Label*> (child))
+            label->setColour (juce::Label::textColourId, label == &messageLabel ? colours.error : colours.text);
+    }
+
+    for (auto* slider : { &positionSlider, &volumeSlider, &sensitivitySlider })
+    {
+        slider->setColour (juce::Slider::trackColourId, colours.text);
+        slider->setColour (juce::Slider::thumbColourId, colours.text);
+        slider->setColour (juce::Slider::backgroundColourId, colours.zeroLine);
+    }
+
+    fromBox.setColour (juce::ComboBox::outlineColourId, colours.line);
+    fromBox.setColour (juce::ComboBox::textColourId, colours.text);
+}
+
+void SampleDisplay::showColours()
+{
+    auto* parent = getParentComponent();
+
+    if (parent == nullptr)
+        return;
+
+    auto colourPanel = std::make_unique<ColourPanel> (colours.background, colours.waveform);
+    colourPanel->onChange = [display = juce::Component::SafePointer (this)] (juce::Colour background, juce::Colour waveform)
+    {
+        if (display == nullptr)
+            return;
+
+        display->processor.setDisplayColours (background, waveform);
+        display->onEdit();
+    };
+
+    // The box opens under the display, which stays in sight.
+    const auto button = parent->getLocalArea (this, colourButton.getBounds());
+    juce::CallOutBox::launchAsynchronously (std::move (colourPanel), button.withBottom (parent->getLocalArea (this, getLocalBounds()).getBottom()), parent);
 }
 
 void SampleDisplay::reset()
@@ -626,11 +685,15 @@ juce::String SampleDisplay::describeAssign (const std::vector<Kit::SliceTarget>&
 
 void SampleDisplay::refresh()
 {
+    if (const auto chosen = processor.getDisplayColours(); std::exchange (colours, chosen) != chosen)
+        applyColours();
+
     constexpr auto quietly = juce::dontSendNotification;
     const auto& kit = processor.kit;
     const auto pad = processor.selectedPad;
     const auto sample = kit.getSample (pad);
     const auto [played, playback] = kit.getPlayable (pad);
+    const auto sampleDb = kit.pads[(size_t) pad].sampleDb.load();
     const auto edit = getEdit();
     const auto hasAudio = playback.length > 0;
     const auto hasTempo = hasAudio && edit.bpm > 0.0;
@@ -647,7 +710,10 @@ void SampleDisplay::refresh()
     halveButton.setToggleState (edit.bpmFactor < 1.0f, quietly);
     doubleButton.setToggleState (edit.bpmFactor > 1.0f, quietly);
 
-    wave.setContent (played, playback, edit, selectedCut);
+    // The waveform is as high as the sample sounds.
+    auto shown = playback;
+    shown.gain *= Kit::dbToGain (sampleDb);
+    wave.setContent (played, shown, edit, selectedCut);
     wave.setInterceptsMouseClicks (! question.has_value(), false);
     positionSlider.setEnabled (zoom > 1.0);
     positionSlider.setAlpha (zoom > 1.0 ? 1.0f : 0.5f);
@@ -679,7 +745,7 @@ void SampleDisplay::refresh()
 
     for (auto* component : std::initializer_list<juce::Component*> { &loopButton, &reverseButton, &normalizeButton, &fadeInButton,
                                                                      &fadeOutButton, &sliceButton, &zoomLabel, &zoomValue, &zoomOutButton,
-                                                                     &zoomInButton, &deleteButton, &sensitivityLabel, &sensitivityValue,
+                                                                     &zoomInButton, &colourButton, &deleteButton, &sensitivityLabel, &sensitivityValue,
                                                                      &sensitivitySlider })
         component->setVisible (! asking);
 
@@ -723,6 +789,12 @@ void SampleDisplay::refresh()
         enable (*modeButtons[i], slicing && (i == SampleEdit::transients || hasTempo));
     }
 
+    volumeSlider.setValue (sampleDb, quietly);
+    volumeValue.setText (dbText (sampleDb), quietly);
+
+    for (auto* component : std::initializer_list<juce::Component*> { &volumeLabel, &volumeSlider, &volumeValue })
+        enable (*component, hasAudio);
+
     enable (deleteButton, slicing && selectedCut >= 0);
 
     const auto usesSensitivity = slicing && mode == SampleEdit::transients;
@@ -737,9 +809,12 @@ void SampleDisplay::refresh()
 
 void SampleDisplay::paint (juce::Graphics& g)
 {
+    g.setColour (colours.background);
+    g.fillRoundedRectangle (getLocalBounds().toFloat(), 4.0f);
+
     if (question.has_value())
     {
-        g.setColour (Colours::lcdError);
+        g.setColour (colours.error);
         g.drawRoundedRectangle (13.0f, 240.0f, 656.0f, 62.0f, 3.0f, 2.0f);
     }
 }
@@ -755,7 +830,10 @@ void SampleDisplay::resized()
     loadButton.setBounds (564, 10, 106, 28);
 
     wave.setBounds (12, 46, WaveView::width, WaveView::height);
-    positionSlider.setBounds (12, 183, WaveView::width, 14);
+    positionSlider.setBounds (12, 183, 388, 14);
+    volumeLabel.setBounds (410, 180, 54, 20);
+    volumeSlider.setBounds (468, 180, 130, 20);
+    volumeValue.setBounds (602, 180, 68, 20);
 
     startLabel.setBounds (12, 204, 126, 28);
     endLabel.setBounds (544, 204, 126, 28);
@@ -773,7 +851,8 @@ void SampleDisplay::resized()
         x += buttonWidth + 6;
     }
 
-    zoomLabel.setBounds (520, 240, 44, 28);
+    colourButton.setBounds (x, 240, 50, 28);
+    zoomLabel.setBounds (530, 240, 38, 28);
     zoomOutButton.setBounds (572, 240, 28, 28);
     zoomValue.setBounds (602, 240, 38, 28);
     zoomInButton.setBounds (642, 240, 28, 28);
