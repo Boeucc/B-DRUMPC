@@ -23,7 +23,7 @@ Drum sampler in the style of the Akai MPC, as a VST3 plug-in for Intel Macs (mac
 
 ## Build
 
-GitHub Actions builds and checks the plug-in on every push. The result is the `B-DRUMPC-mac-intel` artifact.
+GitHub Actions builds and checks the plug-in on every push. The result is the `B-DRUMPC-<version>-mac-intel` artifact.
 
 To build it on a Mac:
 
