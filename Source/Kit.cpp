@@ -700,6 +700,11 @@ void Kit::fromValueTree (const juce::ValueTree& state)
 
         auto& pad = pads[(size_t) i];
         Pad::visit (pad, defaultNote (i), Restore { child });
+
+        // Before the playback modes existed, every pad followed the ADSR.
+        if (! child.hasProperty ("playbackMode"))
+            pad.playbackMode = Pad::adsrMode;
+
         pad.chokedBy = static_cast<uint64_t> (static_cast<juce::int64> (child.getProperty (ID::chokedBy, 0))) & ~bit (i);
 
         if (const auto* data = child.getProperty (ID::sampleData).getBinaryData())

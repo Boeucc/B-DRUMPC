@@ -138,7 +138,7 @@ struct Pad
         visitor ("solo", pad.solo, false);
         visitor ("note", pad.note, defaultNote, 0, 127);
         visitor ("output", pad.output, 0, 0, Outputs::total - 1);
-        visitor ("playbackMode", pad.playbackMode, (int) adsrMode, 0, numPlaybackModes - 1);
+        visitor ("playbackMode", pad.playbackMode, (int) oneShotMode, 0, numPlaybackModes - 1);
         visitor ("pitch", pad.pitch, 0, -24, 24);
         visitor ("fine", pad.fine, 0, -100, 100);
         visitor ("filterType", pad.filterType, 0, 0, 2);

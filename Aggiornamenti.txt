@@ -1,5 +1,9 @@
 ﻿B-DRUMPC - Aggiornamenti
 
+Versione 1.3
+
+- Pad: il modo iniziale è One Shot, non più ADSR.
+
 Versione 1.2
 
 - ADSR: la sezione ADSR è attiva solo in modalità ADSR. Negli altri modi è spenta e non agisce sul suono.

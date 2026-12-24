@@ -319,7 +319,7 @@ public:
                     Rig rig;
                     auto& pad = rig.plugin.kit.pads[0];
                     rig.plugin.loadSample (0, shortFile);
-                    expectEquals (pad.playbackMode.load(), (int) Pad::adsrMode);
+                    expectEquals (pad.playbackMode.load(), (int) Pad::oneShotMode);
                     pad.playbackMode = mode;
                     pad.release = 1.0f;
 
@@ -1359,6 +1359,7 @@ public:
             Rig rig;
             rig.plugin.loadSample (0, mono);
             auto& pad = rig.plugin.kit.pads[0];
+            pad.playbackMode = Pad::adsrMode;
             pad.attack = 0.01f;     // 480 samples
             pad.decay = 0.02f;      // 960 samples
             pad.sustain = 0.5f;
@@ -1382,6 +1383,7 @@ public:
         {
             Rig rig;
             rig.plugin.loadSample (0, mono);
+            rig.plugin.kit.pads[0].playbackMode = Pad::adsrMode;
             rig.plugin.kit.pads[0].release = 0.0f;
             rig.process ({ { hit (36), 0 }, { noteOff (37), 50 }, { noteOff (36), 100 } });
             near (rig.buffer.getSample (0, 99), 0.5f);
@@ -1616,6 +1618,7 @@ public:
                     auto& pad = rig.plugin.kit.pads[0];
                     pad.cutoff = 1500.0f;
                     pad.resonance = 0.3f;
+                    pad.playbackMode = Pad::adsrMode;
                     pad.attack = 0.01f;
                     pad.decay = 0.05f;
                     pad.sustain = 0.5f;

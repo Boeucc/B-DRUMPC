@@ -13,7 +13,7 @@ Drum sampler in the style of the Akai MPC, as a VST3 plug-in for Intel Macs (mac
 - Presets with the whole kit, samples and effects included, and Init, which brings the plug-in back to its initial state
 - A pad can be initialized, or get a new sample and keep its settings
 - Pitch and fine pitch; low-pass, high-pass or band-pass filter with cutoff and resonance; ADSR
-- 4 playback modes for each pad: ADSR (the release starts when the note ends), Touch (stops when the note ends), Loop (repeats while the note is held, then stops), One Shot (always plays to the end); the ADSR section works only in ADSR mode
+- 4 playback modes for each pad: ADSR (the release starts when the note ends), Touch (stops when the note ends), Loop (repeats while the note is held, then stops), One Shot (always plays to the end), which is the initial one; the ADSR section works only in ADSR mode
 - 4 LFOs for each pad, in sync with the DAW or free, each assigned to one command; around the knob an arc shows how far they move it, and the knob turns with them in real time
 - Velocity curve, on the volume and optionally on the filter; Drummer Touch
 - S950 mode, on single pads or on all of them, with time stretch
